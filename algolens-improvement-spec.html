@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AlgoLens Improvement Specification & Plan</title>
+  <style>
+    :root {
+      --bg-color: #0b0f19;
+      --card-bg: #111827;
+      --text-main: #f3f4f6;
+      --text-muted: #9ca3af;
+      --neon-green: #57f333;
+      --neon-purple: #b86dff;
+      --border-color: #1f2937;
+      --accent-glow-green: rgba(87, 243, 51, 0.15);
+      --accent-glow-purple: rgba(184, 109, 255, 0.15);
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      margin: 0;
+      padding: 0;
+    }
+
+    header {
+      background: linear-gradient(135deg, rgba(87, 243, 51, 0.12), rgba(184, 109, 255, 0.12));
+      border-bottom: 1px solid var(--border-color);
+      padding: 3rem 2rem;
+      text-align: center;
+      position: relative;
+    }
+
+    header::after {
+      content: '';
+      position: absolute;
+      bottom: -1px;
+      left: 10%;
+      right: 10%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--neon-green), var(--neon-purple), transparent);
+    }
+
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem;
+    }
+
+    .brand-title {
+      font-size: 2.5rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      margin: 0 0 0.5rem 0;
+      background: linear-gradient(90deg, #fff, var(--text-main));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .tagline {
+      font-size: 1.125rem;
+      color: var(--neon-green);
+      font-weight: 600;
+      margin: 0;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .section {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 2rem;
+      margin-bottom: 2.5rem;
+      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .section::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 100%;
+      background: linear-gradient(180deg, var(--neon-green), var(--neon-purple));
+    }
+
+    h2 {
+      font-size: 1.5rem;
+      margin-top: 0;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      color: #fff;
+    }
+
+    h3 {
+      font-size: 1.15rem;
+      color: var(--neon-purple);
+      margin-top: 1.5rem;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 0.25rem;
+    }
+
+    p {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      border-radius: 9999px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .badge-green {
+      background-color: rgba(87, 243, 51, 0.1);
+      color: var(--neon-green);
+      border: 1px solid rgba(87, 243, 51, 0.2);
+    }
+
+    .badge-purple {
+      background-color: rgba(184, 109, 255, 0.1);
+      color: var(--neon-purple);
+      border: 1px solid rgba(184, 109, 255, 0.2);
+    }
+
+    ul, ol {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+      padding-left: 1.25rem;
+    }
+
+    li {
+      margin-bottom: 0.5rem;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 0.85rem;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 0.15rem 0.35rem;
+      border-radius: 4px;
+      color: #e5e7eb;
+    }
+
+    pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 0.85rem;
+      background: #070a12;
+      border: 1px solid var(--border-color);
+      padding: 1.25rem;
+      border-radius: 8px;
+      overflow-x: auto;
+      color: #9cb3e0;
+      line-height: 1.5;
+    }
+
+    .file-path {
+      color: var(--neon-green);
+      font-weight: 600;
+    }
+
+    .checklist-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .checklist-item input[type="checkbox"] {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      background-color: #070a12;
+      display: inline-block;
+      position: relative;
+      cursor: pointer;
+      margin-top: 0.15rem;
+      flex-shrink: 0;
+    }
+
+    .checklist-item input[type="checkbox"]:checked {
+      background-color: var(--neon-green);
+      border-color: var(--neon-green);
+    }
+
+    .checklist-item input[type="checkbox"]:checked::after {
+      content: '✓';
+      color: #0b0f19;
+      font-size: 11px;
+      font-weight: bold;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+    }
+
+    .checklist-content {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .checklist-label {
+      font-size: 0.95rem;
+      font-weight: bold;
+      color: #fff;
+    }
+
+    .checklist-desc {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 768px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="tagline">Specification Document</div>
+    <h1 class="brand-title">AlgoLens Optimization & Level Up Plan</h1>
+    <p style="margin: 0; font-size: 0.9rem; color: var(--text-muted);">
+      Refining UX, Architecture, and Device execution to the absolute maximum.
+    </p>
+  </header>
+
+  <div class="container">
+
+    <!-- Section 1: Strategic Vision -->
+    <div class="section">
+      <h2>✨ 1. Strategic Goals & Architectural Targets</h2>
+      <p>
+        Currently, <strong>AlgoLens</strong> provides a state-of-the-art framework for completely offline, device-only algorithmic learning. By taking advantage of the WebLLM engine with WebGPU support directly within the browser tab, it is safe, cost-efficient, and guarantees complete code confidentiality.
+      </p>
+      <p>
+        The objective of this specification is to raise the baseline quality in three core categories:
+      </p>
+      <div class="grid-2">
+        <div>
+          <h3>🎨 UX & Feel</h3>
+          <ul>
+            <li>Smooth context state visualizations that prevent rigid static cards during long LLM inferences.</li>
+            <li>Visual interactive guides that split details step-by-step into clean interactive tab components.</li>
+            <li>Responsive layouts that leverage screen real estate side-by-side.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>⚡ Code Speed & Gpu Cleaning</h3>
+          <ul>
+            <li>Asynchronous Monaco initialization that avoids UI stuttering on mobile or slower client machines during WebGPU memory setup.</li>
+            <li>Total GPU memory garbage collection on context switches.</li>
+            <li>Failing fast on logical contradiction or duplicate specs before invocation.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2: Codebase Structure & Audit -->
+    <div class="section">
+      <h2>📂 2. Current Architecture & File Alignment</h2>
+      <p>
+        The file layout divides domain rules from the react render context cleanly, as per the established guidelines:
+      </p>
+      <ul>
+        <li><span class="file-path">app/projects/algolens/page.tsx</span>: Static page mount wrapper.</li>
+        <li><span class="file-path">app/projects/algolens/AlgoLensDemo.tsx</span>: Main page controller container. Encompasses setup variables, pipeline retry hooks, and sub-calls. <em>(Needs refactoring to reduce scale)</em>.</li>
+        <li><span class="file-path">app/projects/algolens/components/AlgoLensControlCard.tsx</span>: Left-pane parameter controllers, pipeline status tracks, and browser WebGPU environment monitors.</li>
+        <li><span class="file-path">app/projects/algolens/components/AlgoLensProblemPane.tsx</span>: Right-pane content visualizer containing the workshop panels, hint trackers, code editor playground, and output.</li>
+        <li><span class="file-path">app/projects/algolens/domain/</span>: houses pure utilities for schemas such as <span class="file-path">challenge-spec.ts</span>, <span class="file-path">challenge-validator.ts</span>, <span class="file-path">code-utils.ts</span>, <span class="file-path">hints.ts</span>, and <span class="file-path">test-generation.ts</span>.</li>
+        <li><span class="file-path">app/projects/algolens/hooks/useAlgoLensSession.ts</span>: Consolidated store manager for pipeline states.</li>
+      </ul>
+    </div>
+
+    <!-- Section 3: Detailed Plan -->
+    <div class="section">
+      <h2>🚀 3. Core Enhancements</h2>
+
+      <h3>1. User Experience & Dynamic Interface Polishing</h3>
+      <ul>
+        <li>
+          <strong>Workshop Skeleton Transition:</strong> When <code>workshopStatus === 'generating'</code>, replace the inactive message in <span class="file-path">AlgoLensProblemPane.tsx</span> with a pulsing dark gradient skeleton framework matching the JYS colors. Include a mockup layout with empty blocks for the <code>Algorithm</code>, <code>Complexity</code>, and <code>Deterministic Examples</code>.
+        </li>
+        <li>
+          <strong>Tabbed Walkthrough:</strong> Split the walkthrough visualizer payload. Output from the model is structured under <code>WALKTHROUGH:</code> and <code>SOLUTION_CODE:</code>. Display a Material-UI <code>TabContext</code> with:
+          <ul>
+            <li><strong>Intuition ($O$)</strong>: Text guide containing markdown-parsed elements outlining details stage-by-step.</li>
+            <li><strong>Interactive Code (Monaco)</strong>: Displays the reference solution in read-only mode, with a button to copy helper segments to the main draft sandbox.</li>
+          </ul>
+        </li>
+        <li>
+          <strong>Ergonomics Play grid:</strong> When the challenge state transitions to <code>ide-ready</code>, wrap the code container and tests list in a side-by-side landscape setup on screens larger than 1200px (<code>lg</code> columns). This keeps the test panel and editor visible simultaneously, eliminating scrolling during test execution.
+        </li>
+      </ul>
+
+      <h3>2. Maintainability & Modular Hooks Refactoring</h3>
+      <p>
+        Extract distinct side-effect trees out of the monolithic controller in <span class="file-path">AlgoLensDemo.tsx</span>:
+      </p>
+      <pre>
+// Hook idea 1 - useWebLlmWorker.ts
+// Handles the local web worker lifecycle, downloads on-device cached assets,
+// updates WebGPU diagnostic contexts, and binds the MLC MLCEngine connection.
+
+export function useWebLlmWorker(modelId: string) {
+  // worker creation, message listeners, load status triggers
+  return { loadStatus, progressText, progressValue, engine, diagnostics };
+}
+
+// Hook idea 2 - useAlgoLensTestGeneration.ts
+// Orchestrates the iterative pipeline. Intercepts the generated problem,
+// triggers the flexible reference-solution-derived and LLM-assisted cases,
+// normalizes inputs, and verifies that output criteria are met.
+
+export function useAlgoLensTestGeneration(problem: GeneratedProblem | null) {
+  // candidate testing loop and normalization
+  return { testCases, testsStatus, testsError, retryTests };
+}</pre>
+
+      <h3>3. Performance, Memory Management, and Early Failures</h3>
+      <ul>
+        <li>
+          <strong>GPU Space Garbage Collection:</strong> Update the cleanup routine within the model loading function of <span class="file-path">AlgoLensDemo.tsx</span>. Before launching a fresh Worker thread during dropdown selects, ensure explicit execution context removal to free memory allocations:
+          <pre>
+if (engineRef.current) {
+  try {
+    await engineRef.current.unload();
+  } catch (e) {
+    console.warn("Soft GPU unload exception:", e);
+  }
+  engineRef.current = null;
+}</pre>
+        </li>
+        <li>
+          <strong>Deferred Monaco Load:</strong> Hold mounting on secondary Monaco Editor layouts in inactive state frames. Lazy load dependencies in background threads using dynamic wrappers only after the web model load sequence finishes or when the active phase shifts to <code>ide-ready</code>.
+        </li>
+        <li>
+          <strong>Quick Validation and Logical Contradiction Guard:</strong> Before starting spec compilation or sending raw schemas to LLMs, validate example lists instantly using standard syntax passes in <span class="file-path">challenge-validator.ts</span>. Stop early if two identical input literals correspond to mismatching output targets.
+        </li>
+      </ul>
+    </div>
+
+    <!-- Section 4: Testing & Verification Strategy -->
+    <div class="section">
+      <h2>🧪 4. Testing & Verification</h2>
+      <p>
+        To preserve robust parsing in future iterations, mock payload templates will test parser accuracy off-device.
+      </p>
+      <p>
+        Let's construct a target testing matrix inside <span class="file-path">tests/algolens-domain.test.ts</span> checking:
+      </p>
+      <ol>
+        <li><strong>Parsing under bracket complexity</strong>: Ensuring <code>splitTopLevelCommaSeparated</code> yields discrete elements when argument arrays contain multidimensional coordinates, lists of objects, or double-escaped keys.</li>
+        <li><strong>Low signal assertions</strong>: Validating that <code>looksLowSignalTestSet</code> detects identity projections (e.g. <code>solveChallenge([1, 2])</code> returning <code>1</code> across every case, or repeating starter state).</li>
+        <li><strong>Spec validation assertions</strong>: Confirming that the challenge builder in <code>validateChallengeSpec</code> flags runtime errors, timeouts, and signature mismatches dynamically.</li>
+      </ol>
+    </div>
+
+    <!-- Section 5: Implementation Checklist -->
+    <div class="section">
+      <h2>✅ 5. Prioritized Implementation Roadmap</h2>
+      <p>
+        The following roadmap is broken down by strategic priority. Items are sequenced according to an <strong>Impact vs. Effort</strong> analysis to make implementation as efficient as possible.
+      </p>
+
+      <h3 style="margin-top: 1.5rem; color: var(--neon-green); border-bottom-color: rgba(87,243,51,0.2);">🔴 Phase 1: High Priority (Critical Reliability & Performance)</h3>
+      <p style="margin-bottom: 1rem;">Core features that directly stabilize GPU page lifecycles, prevent device crash overlaps, and ensure initial reliability during multi-model evaluation sweeps.</p>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-gc">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-gc">
+            GPU Memory Teardown integration
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: High</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Low</span>
+          </label>
+          <span class="checklist-desc">Integrate explicit <code>engineRef.current.unload()</code> teardown hooks inside <code>handleModelChange</code> and window unmount parameters before initializing new worker streams.</span>
+        </div>
+      </div>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-early-guard">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-early-guard">
+            Early Spec Check & Fail-Fast Gates
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: High</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Low</span>
+          </label>
+          <span class="checklist-desc">Add a quick static checker in <code>challenge-validator.ts</code> that stops modeling loops early if specified example structures contain duplicate input values pointing to conflicting output results.</span>
+        </div>
+      </div>
+
+      <h3 style="margin-top: 2rem; color: var(--neon-purple); border-bottom-color: rgba(184,109,255,0.2);">🟡 Phase 2: Medium Priority (UX, Interface Polishing & Aesthetics)</h3>
+      <p style="margin-bottom: 1rem;">Frontend features focusing on user flow dynamics. These maintain high aesthetic feedback during background LLM completions and optimize screen real estate.</p>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-skeleton">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-skeleton">
+            Workshop Skeleton Screen Transition
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: Medium</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Low-Med</span>
+          </label>
+          <span class="checklist-desc">Replace static empty cards with anim-pulsing skeleton templates (Algorithm class slots, Complexity shapes, JSON Example lines) during active <code>workshopStatus === 'generating'</code> durations.</span>
+        </div>
+      </div>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-split">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-split">
+            Responsive Side-by-Side Playground Design Grid
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: Medium</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Medium</span>
+          </label>
+          <span class="checklist-desc">Restructure <code>AlgoLensProblemPane.tsx</code> grids on screens larger than 1200px so that the Monaco Code Editor sits directly next to running assertion tests and suite outputs.</span>
+        </div>
+      </div>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-tabs">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-tabs">
+            Tabbed Walkthrough & Solution Visualization Panel
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: Medium</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Medium</span>
+          </label>
+          <span class="checklist-desc">Reconfigure static strings under model walkthrough payloads. Use dual MUI tabs sorting step-by-step prose explanation structures from read-only target solutions.</span>
+        </div>
+      </div>
+
+      <h3 style="margin-top: 2rem; color: var(--text-muted); border-bottom-color: rgba(156,163,175,0.2);">🔵 Phase 3: Lower Priority (Code Modularization & System Harnesses)</h3>
+      <p style="margin-bottom: 1rem;">Refactoring steps designed for code sustainability, clean testing boundaries, and preventing runtime regressions across modular library updates.</p>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-workers">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-workers">
+            Monolithic Hooks & Orchestration Decomposition
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: Low-Med</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: High</span>
+          </label>
+          <span class="checklist-desc">Break apart massive helper blocks and hook chains in <code>AlgoLensDemo.tsx</code>. Isolate engine worker loops in <code>useWebLlmWorker</code> and validation metrics in <code>useAlgoLensTestGeneration</code>.</span>
+        </div>
+      </div>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-unittests">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-unittests">
+            Offline Domain Parser Test Harness
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: Low</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Medium</span>
+          </label>
+          <span class="checklist-desc">Build offline test matrix assets in <code>tests/algolens-domain.test.ts</code> addressing bracket levels, empty arrays, edge parameters, and signal failure margins.</span>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+</body>
+</html>
