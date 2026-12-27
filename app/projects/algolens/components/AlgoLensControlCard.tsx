@@ -15,53 +15,88 @@ import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Select, { type SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { algorithmPatterns, difficultyOptions, type AlgorithmId, type Difficulty } from '../algorithms';
 import { modelOptions } from '../generator';
-import type { LoadStatus, RuntimeDiagnostics } from '../hooks/useAlgoLensSession';
+import type {
+  LoadStatus,
+  RuntimeDiagnostics,
+  ValidationTelemetry,
+  WorkflowPhase,
+} from '../hooks/useAlgoLensSession';
 
 type AlgoLensControlCardProps = {
-  topic: string;
-  algorithmId: AlgorithmId;
-  difficulty: Difficulty;
   modelId: string;
+  workshopSpecReady: boolean;
   isBusy: boolean;
-  canGenerate: boolean;
   loadStatus: LoadStatus;
+  workflowPhase: WorkflowPhase;
   progressValue: number;
   progressText: string;
   error: string;
+  validationAttempts: number;
+  validationCategory: string;
+  validationMessage: string;
+  maxGenerationAttempts: number;
+  maxValidationAttempts: number;
+  validationTelemetry: ValidationTelemetry;
+  qualityRejectionCount: number;
+  specFreezeFailureCount: number;
   diagnostics: RuntimeDiagnostics;
   runtimeLog: string[];
-  onTopicChange: (nextTopic: string) => void;
-  onAlgorithmChange: (event: SelectChangeEvent) => void;
-  onDifficultyChange: (event: SelectChangeEvent) => void;
   onModelChange: (event: SelectChangeEvent) => void;
   onLoadModel: () => void;
-  onGenerateProblem: () => void;
 };
 
 export function AlgoLensControlCard({
-  topic,
-  algorithmId,
-  difficulty,
   modelId,
+  workshopSpecReady,
   isBusy,
-  canGenerate,
   loadStatus,
+  workflowPhase,
   progressValue,
   progressText,
   error,
+  validationAttempts,
+  validationCategory,
+  validationMessage,
+  maxGenerationAttempts,
+  maxValidationAttempts,
+  validationTelemetry,
+  qualityRejectionCount,
+  specFreezeFailureCount,
   diagnostics,
   runtimeLog,
-  onTopicChange,
-  onAlgorithmChange,
-  onDifficultyChange,
   onModelChange,
   onLoadModel,
-  onGenerateProblem,
 }: AlgoLensControlCardProps) {
+  const workflowLabels: Record<WorkflowPhase, string> = {
+    workshop: 'Workshop',
+    'spec-freeze': 'Spec Freeze',
+    validating: 'Validating',
+    'ide-ready': 'IDE Ready',
+    failed: 'Validation Failed',
+  };
+
+  const workflowColor =
+    workflowPhase === 'ide-ready'
+      ? 'success'
+      : workflowPhase === 'failed'
+        ? 'warning'
+        : 'default';
+
+  const workflowGuidance =
+    workflowPhase === 'workshop'
+      ? workshopSpecReady
+        ? 'Spec draft is ready. Use Start challenge in the workshop pane.'
+        : 'Use workshop chat to shape the spec before generation.'
+      : workflowPhase === 'spec-freeze'
+        ? 'Freezing the challenge contract from structured examples.'
+        : workflowPhase === 'validating'
+          ? 'Validating the reference solution against frozen examples.'
+          : workflowPhase === 'ide-ready'
+            ? 'Challenge, IDE, and tests are ready for solving.'
+            : 'Validation failed. Revise and retry from workshop.';
+
   return (
     <Grid item xs={12} md={4}>
       <Card
@@ -76,53 +111,12 @@ export function AlgoLensControlCard({
           <Stack spacing={2.25}>
             <Box>
               <Typography variant="h5" component="h2" gutterBottom>
-                Generate a challenge
+                Runtime and pipeline controls
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Load the local model once, then create fresh problems from the
-                selected topic and algorithm pattern.
+                Configure the local model and monitor workflow status.
               </Typography>
             </Box>
-
-            <TextField
-              label="Interest or topic"
-              value={topic}
-              onChange={(event) => onTopicChange(event.target.value)}
-              placeholder="soccer, music, cooking, games"
-              fullWidth
-            />
-
-            <FormControl fullWidth>
-              <InputLabel id="algorithm-select-label">Algorithm</InputLabel>
-              <Select
-                labelId="algorithm-select-label"
-                value={algorithmId}
-                label="Algorithm"
-                onChange={onAlgorithmChange}
-              >
-                {algorithmPatterns.map((option) => (
-                  <MenuItem key={option.id} value={option.id}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            <FormControl fullWidth>
-              <InputLabel id="difficulty-select-label">Difficulty</InputLabel>
-              <Select
-                labelId="difficulty-select-label"
-                value={difficulty}
-                label="Difficulty"
-                onChange={onDifficultyChange}
-              >
-                {difficultyOptions.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
 
             <FormControl fullWidth>
               <InputLabel id="model-select-label">Local model</InputLabel>
@@ -133,7 +127,7 @@ export function AlgoLensControlCard({
                 onChange={onModelChange}
                 disabled={isBusy}
               >
-                {modelOptions.map((option) => (
+                {modelOptions.map((option: { id: string; label: string }) => (
                   <MenuItem key={option.id} value={option.id}>
                     {option.label}
                   </MenuItem>
@@ -143,6 +137,16 @@ export function AlgoLensControlCard({
 
             <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2 }}>
               <Stack spacing={1}>
+                <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                  <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                    Pipeline phase
+                  </Typography>
+                  <Chip
+                    size="small"
+                    color={workflowColor}
+                    label={workflowLabels[workflowPhase]}
+                  />
+                </Stack>
                 <Stack direction="row" spacing={1} alignItems="center">
                   {loadStatus === 'loading' ? (
                     <CircularProgress size={18} />
@@ -158,6 +162,9 @@ export function AlgoLensControlCard({
                 <LinearProgress value={progressValue} variant="determinate" />
                 <Typography variant="caption" color="text.secondary">
                   {progressText}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {workflowGuidance}
                 </Typography>
               </Stack>
             </Paper>
@@ -179,15 +186,6 @@ export function AlgoLensControlCard({
                     ? 'Reload model'
                     : 'Load local model'}
               </Button>
-              <Button
-                variant="contained"
-                startIcon={<AutoAwesomeIcon />}
-                onClick={onGenerateProblem}
-                disabled={!canGenerate}
-                fullWidth
-              >
-                Generate problem
-              </Button>
             </Stack>
 
             {error && (
@@ -207,6 +205,44 @@ export function AlgoLensControlCard({
                 </Stack>
               </Paper>
             )}
+
+            <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2 }}>
+              <Stack spacing={1}>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                  Retry policy
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Generation attempts: {maxGenerationAttempts}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Validation retries: {maxValidationAttempts}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Validation attempts used: {validationAttempts}
+                </Typography>
+                {validationCategory && validationMessage && (
+                  <Typography variant="caption" color="warning.main">
+                    Last validation failure ({validationCategory}): {validationMessage}
+                  </Typography>
+                )}
+              </Stack>
+            </Paper>
+
+            <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 2 }}>
+              <Stack spacing={1}>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                  Validation telemetry
+                </Typography>
+                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" label={`Signature ${validationTelemetry.SIGNATURE_INVALID}`} />
+                  <Chip size="small" label={`Timeout ${validationTelemetry.EXECUTION_TIMEOUT}`} />
+                  <Chip size="small" label={`Mismatch ${validationTelemetry.OUTPUT_MISMATCH}`} />
+                  <Chip size="small" label={`Runtime ${validationTelemetry.RUNTIME_EXCEPTION}`} />
+                  <Chip size="small" label={`Quality rejects ${qualityRejectionCount}`} />
+                  <Chip size="small" label={`Spec freeze ${specFreezeFailureCount}`} />
+                </Stack>
+              </Stack>
+            </Paper>
 
             <Paper
               variant="outlined"

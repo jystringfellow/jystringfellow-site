@@ -12,6 +12,14 @@ export type AlgoLensWorkspaceTestCase = {
   expected: unknown;
 };
 
+export type AlgoLensWorkspaceRunSummary = {
+  passed: number;
+  failed: number;
+  total: number;
+  allPassed: boolean;
+  firstFailure: string;
+};
+
 type AlgoLensWorkspaceProps = {
   starterCode: string;
   initialFunctionName: string;
@@ -20,6 +28,7 @@ type AlgoLensWorkspaceProps = {
   testCases: AlgoLensWorkspaceTestCase[];
   onRetryTests: () => void;
   onSolutionCodeChange: (code: string) => void;
+  onTestRunComplete?: (summary: AlgoLensWorkspaceRunSummary) => void;
 };
 
 const LazyAlgoLensWorkspaceClient = dynamic<AlgoLensWorkspaceProps>(

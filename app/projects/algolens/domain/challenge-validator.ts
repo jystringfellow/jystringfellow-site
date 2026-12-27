@@ -1,0 +1,191 @@
+import type { ChallengeSpec } from './challenge-spec';
+
+export type ValidationErrorCategory =
+  | 'SIGNATURE_INVALID'
+  | 'EXECUTION_TIMEOUT'
+  | 'OUTPUT_MISMATCH'
+  | 'RUNTIME_EXCEPTION';
+
+export type ValidationResult = {
+  success: boolean;
+  errorCategory?: ValidationErrorCategory;
+  errorMessage?: string;
+  failedExampleIndex?: number;
+};
+
+type ValidationOptions = {
+  maxExampleRuntimeMs?: number;
+};
+
+function nowMs() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+
+  return Date.now();
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) {
+    return true;
+  }
+
+  if (typeof left !== typeof right) {
+    return false;
+  }
+
+  if (left === null || right === null) {
+    return left === right;
+  }
+
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) {
+      return false;
+    }
+
+    for (let index = 0; index < left.length; index += 1) {
+      if (!deepEqual(left[index], right[index])) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  if (
+    typeof left === 'object' &&
+    typeof right === 'object' &&
+    !Array.isArray(left) &&
+    !Array.isArray(right)
+  ) {
+    const leftObject = left as Record<string, unknown>;
+    const rightObject = right as Record<string, unknown>;
+    const leftKeys = Object.keys(leftObject).sort();
+    const rightKeys = Object.keys(rightObject).sort();
+
+    if (!deepEqual(leftKeys, rightKeys)) {
+      return false;
+    }
+
+    for (const key of leftKeys) {
+      if (!deepEqual(leftObject[key], rightObject[key])) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  return false;
+}
+
+function resolveSolveChallenge(referenceSolution: string) {
+  const signatureRegex = /function\s+solveChallenge\s*\(([^)]*)\)/;
+  const signatureMatch = referenceSolution.match(signatureRegex);
+  if (!signatureMatch?.[1]) {
+    return {
+      error: 'Reference solution must implement function solveChallenge(input).',
+      category: 'SIGNATURE_INVALID' as const,
+      fn: null,
+    };
+  }
+
+  const parameterCount = signatureMatch[1]
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean).length;
+
+  if (parameterCount !== 1) {
+    return {
+      error: 'solveChallenge must accept exactly one parameter.',
+      category: 'SIGNATURE_INVALID' as const,
+      fn: null,
+    };
+  }
+
+  try {
+    const candidate = new Function(
+      `${referenceSolution}\n;return typeof solveChallenge !== 'undefined' ? solveChallenge : undefined;`,
+    )();
+
+    if (typeof candidate !== 'function') {
+      return {
+        error: 'Could not resolve solveChallenge from reference solution.',
+        category: 'SIGNATURE_INVALID' as const,
+        fn: null,
+      };
+    }
+
+    return {
+      fn: candidate as (input: unknown) => unknown,
+      category: null,
+      error: '',
+    };
+  } catch (caught) {
+    return {
+      error:
+        caught instanceof Error
+          ? caught.message
+          : 'Reference solution threw during function construction.',
+      category: 'RUNTIME_EXCEPTION' as const,
+      fn: null,
+    };
+  }
+}
+
+export function validateChallengeSpec(
+  spec: ChallengeSpec,
+  referenceSolution: string,
+  options: ValidationOptions = {},
+): ValidationResult {
+  const maxExampleRuntimeMs = options.maxExampleRuntimeMs ?? 100;
+  const resolved = resolveSolveChallenge(referenceSolution);
+
+  if (!resolved.fn) {
+    return {
+      success: false,
+      errorCategory: resolved.category ?? 'RUNTIME_EXCEPTION',
+      errorMessage: resolved.error,
+    };
+  }
+
+  for (let index = 0; index < spec.examples.length; index += 1) {
+    const example = spec.examples[index];
+
+    try {
+      const start = nowMs();
+      const actualOutput = resolved.fn(example.input);
+      const elapsedMs = nowMs() - start;
+
+      if (elapsedMs > maxExampleRuntimeMs) {
+        return {
+          success: false,
+          errorCategory: 'EXECUTION_TIMEOUT',
+          errorMessage: `Example ${index + 1} exceeded ${maxExampleRuntimeMs}ms execution budget.`,
+          failedExampleIndex: index,
+        };
+      }
+
+      if (!deepEqual(actualOutput, example.output)) {
+        return {
+          success: false,
+          errorCategory: 'OUTPUT_MISMATCH',
+          errorMessage: `Example ${index + 1} mismatch. Expected ${JSON.stringify(example.output)}, got ${JSON.stringify(actualOutput)}.`,
+          failedExampleIndex: index,
+        };
+      }
+    } catch (caught) {
+      return {
+        success: false,
+        errorCategory: 'RUNTIME_EXCEPTION',
+        errorMessage:
+          caught instanceof Error
+            ? `Example ${index + 1} threw: ${caught.message}`
+            : `Example ${index + 1} threw a runtime exception.`,
+        failedExampleIndex: index,
+      };
+    }
+  }
+
+  return { success: true };
+}

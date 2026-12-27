@@ -25,7 +25,7 @@ export type AlgorithmId =
   | 'union-find'
   | 'unique-paths';
 
-export type Difficulty = 'beginner' | 'intermediate';
+export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
 
 export type AlgorithmPattern = {
   id: AlgorithmId;
@@ -37,6 +37,7 @@ export type AlgorithmPattern = {
 export const difficultyOptions: { value: Difficulty; label: string }[] = [
   { value: 'beginner', label: 'Beginner' },
   { value: 'intermediate', label: 'Intermediate' },
+  { value: 'advanced', label: 'Advanced' },
 ];
 
 export const algorithmPatterns: AlgorithmPattern[] = [

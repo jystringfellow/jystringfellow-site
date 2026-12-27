@@ -9,6 +9,49 @@ function formatValue(value: unknown) {
   }
 }
 
+function isIdentityEchoTestSet(testCases: ProblemTestCase[]) {
+  const comparableCases = testCases.filter((testCase) => testCase.args.length > 0);
+  if (comparableCases.length < 3) {
+    return false;
+  }
+
+  const identityMatchCount = comparableCases.filter((testCase) => {
+    const firstArg = testCase.args[0];
+    return formatValue(firstArg) === formatValue(testCase.expected);
+  }).length;
+
+  return identityMatchCount === comparableCases.length;
+}
+
+function isFirstElementProjectionTestSet(testCases: ProblemTestCase[]) {
+  const comparableCases = testCases.filter((testCase) => {
+    const firstArg = testCase.args[0];
+    return (
+      (Array.isArray(firstArg) && firstArg.length > 0) ||
+      (typeof firstArg === 'string' && firstArg.length > 0)
+    );
+  });
+
+  if (comparableCases.length < 3) {
+    return false;
+  }
+
+  const projectionMatchCount = comparableCases.filter((testCase) => {
+    const firstArg = testCase.args[0];
+    const projected = Array.isArray(firstArg)
+      ? firstArg[0]
+      : typeof firstArg === 'string'
+        ? firstArg.charAt(0)
+        : undefined;
+    if (projected === undefined) {
+      return false;
+    }
+    return formatValue(projected) === formatValue(testCase.expected);
+  }).length;
+
+  return projectionMatchCount === comparableCases.length;
+}
+
 function parseLiteral(text: string) {
   try {
     return new Function(`return (${text});`)();
@@ -35,26 +78,199 @@ function parseLiteral(text: string) {
   }
 }
 
+function splitTopLevelCommaSeparated(text: string) {
+  const parts: string[] = [];
+  let current = '';
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthBrace = 0;
+  let quote: '"' | '\'' | null = null;
+  let escaped = false;
+
+  for (const char of text) {
+    if (escaped) {
+      current += char;
+      escaped = false;
+      continue;
+    }
+
+    if (char === '\\') {
+      current += char;
+      escaped = true;
+      continue;
+    }
+
+    if (quote) {
+      current += char;
+      if (char === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (char === '"' || char === '\'') {
+      current += char;
+      quote = char;
+      continue;
+    }
+
+    if (char === '(') {
+      depthParen += 1;
+      current += char;
+      continue;
+    }
+
+    if (char === ')') {
+      depthParen = Math.max(0, depthParen - 1);
+      current += char;
+      continue;
+    }
+
+    if (char === '[') {
+      depthBracket += 1;
+      current += char;
+      continue;
+    }
+
+    if (char === ']') {
+      depthBracket = Math.max(0, depthBracket - 1);
+      current += char;
+      continue;
+    }
+
+    if (char === '{') {
+      depthBrace += 1;
+      current += char;
+      continue;
+    }
+
+    if (char === '}') {
+      depthBrace = Math.max(0, depthBrace - 1);
+      current += char;
+      continue;
+    }
+
+    if (
+      char === ',' &&
+      depthParen === 0 &&
+      depthBracket === 0 &&
+      depthBrace === 0
+    ) {
+      const part = current.trim();
+      if (part) {
+        parts.push(part);
+      }
+      current = '';
+      continue;
+    }
+
+    current += char;
+  }
+
+  const finalPart = current.trim();
+  if (finalPart) {
+    parts.push(finalPart);
+  }
+
+  return parts;
+}
+
+function parseExampleArgsFromInput(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    const inner = trimmed.slice(1, -1).trim();
+    const parts = splitTopLevelCommaSeparated(inner);
+    if (parts.length > 1) {
+      const parsed = parts.map((part) => parseLiteral(part));
+      if (parsed.some((value) => value === undefined)) {
+        return null;
+      }
+
+      return parsed;
+    }
+
+    const single = parseLiteral(inner);
+    return single === undefined ? null : [single];
+  }
+
+  const parsed = parseLiteral(trimmed);
+  return parsed === undefined ? null : [parsed];
+}
+
+function normalizeSingleInputArgs(argsValue: unknown) {
+  const args = Array.isArray(argsValue) ? argsValue : [argsValue];
+  if (args.length <= 1) {
+    return args;
+  }
+
+  return [args];
+}
+
+function valueShapeSignature(value: unknown): string {
+  if (value === null) {
+    return 'null';
+  }
+
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return 'array<empty>';
+    }
+
+    const itemShapes = Array.from(
+      new Set(value.slice(0, 4).map((item) => valueShapeSignature(item))),
+    ).sort();
+    return `array<${itemShapes.join('|')}>`;
+  }
+
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .slice(0, 6)
+      .map(([key, nested]) => `${key}:${valueShapeSignature(nested)}`);
+    return `object<{${entries.join(',')}}>`;
+  }
+
+  return typeof value;
+}
+
+function inferCanonicalInputShape(testCases: ProblemTestCase[]) {
+  for (const testCase of testCases) {
+    const normalizedArgs = normalizeSingleInputArgs(testCase.args);
+    const firstArg = normalizedArgs[0];
+    if (firstArg !== undefined) {
+      return valueShapeSignature(firstArg);
+    }
+  }
+
+  return '';
+}
+
 export function inferTestsFromExamples(examples: string[], maxCount = 4) {
   const tests: ProblemTestCase[] = [];
 
   for (const example of examples) {
-    const inputMatch = example.match(/input\s*:\s*(.+?)(?=\s*output\s*:|$)/i);
-    const outputMatch = example.match(/output\s*:\s*(.+)$/i);
+    const inputMatch = example.match(
+      /input\s*:\s*(.+?)(?=\s*(?:expected\s+)?output\s*:|$)/i,
+    );
+    const outputMatch = example.match(/(?:expected\s+)?output\s*:\s*(.+)$/i);
 
     if (!inputMatch || !outputMatch) {
       continue;
     }
 
-    const parsedInput = parseLiteral(inputMatch[1].trim());
+    const parsedArgs = parseExampleArgsFromInput(inputMatch[1].trim());
     const parsedOutput = parseLiteral(outputMatch[1].trim());
-    if (parsedInput === undefined || parsedOutput === undefined) {
+    if (!parsedArgs || parsedOutput === undefined) {
       continue;
     }
 
     tests.push({
       description: `Example ${tests.length + 1}`,
-      args: Array.isArray(parsedInput) ? [parsedInput] : [parsedInput],
+      args: normalizeSingleInputArgs(parsedArgs),
       expected: parsedOutput,
     });
   }
@@ -81,12 +297,12 @@ function parseJsonArrayPayload(text: string) {
           typeof item.description === 'string'
             ? item.description
             : `Generated test ${index + 1}`,
-        args: Array.isArray(item.args) ? item.args : [item.args],
+        args: normalizeSingleInputArgs(item.args),
         expected: item.expected,
       }))
       .filter(
         (item) =>
-          item.args.every((arg: unknown) => arg !== undefined) &&
+          item.args[0] !== undefined &&
           item.expected !== undefined,
       );
   } catch {
@@ -113,12 +329,12 @@ function parseLooseArrayPayload(text: string) {
           typeof item?.description === 'string'
             ? item.description
             : `Generated test ${index + 1}`,
-        args: Array.isArray(item?.args) ? item.args : [item?.args],
+        args: normalizeSingleInputArgs(item?.args),
         expected: item?.expected,
       }))
       .filter(
         (item) =>
-          item.args.every((arg: unknown) => arg !== undefined) &&
+          item.args[0] !== undefined &&
           item.expected !== undefined,
       );
   } catch {
@@ -134,11 +350,8 @@ function parseObjectBlocksPayload(text: string) {
     const block = objects[index];
     try {
       const item = new Function(`return (${block});`)();
-      const args = Array.isArray(item?.args) ? item.args : [item?.args];
-      if (
-        args.some((arg: unknown) => arg === undefined) ||
-        item?.expected === undefined
-      ) {
+      const args = normalizeSingleInputArgs(item?.args);
+      if (args[0] === undefined || item?.expected === undefined) {
         continue;
       }
 
@@ -175,6 +388,7 @@ export function parseFlexibleTestsPayload(text: string) {
 export function buildTestsFromReferenceSolution(
   referenceSolution: string,
   minimumTestCount: number,
+  seedTests: ProblemTestCase[] = [],
 ) {
   const code = sanitizeRunnableCode(referenceSolution);
   const fnName = inferFunctionName(code);
@@ -190,18 +404,38 @@ export function buildTestsFromReferenceSolution(
       return [];
     }
 
-    const candidateArgs: unknown[][] = [
-      [[]],
-      [[1]],
-      [[1, 2, 3]],
-      [[3, 1, 2, 1]],
-      [['a', 'b', 'a']],
-      [[{ value: 1 }, { value: 2 }]],
-      [0],
-      [1],
-      [[5, 4, 3, 2, 1]],
-      [[2, 2, 2, 2]],
-    ];
+    const candidateArgs: unknown[][] = [];
+
+    for (const seed of seedTests) {
+      if (Array.isArray(seed.args) && seed.args.length > 0) {
+        candidateArgs.push(normalizeSingleInputArgs(seed.args));
+      }
+    }
+
+    const firstSeedInput = seedTests[0]?.args?.[0];
+    if (Array.isArray(firstSeedInput)) {
+      candidateArgs.push([[]]);
+      if (firstSeedInput.length > 0) {
+        candidateArgs.push([[firstSeedInput[0]]]);
+      }
+      candidateArgs.push([[...firstSeedInput].reverse()]);
+    } else if (
+      typeof firstSeedInput === 'object' &&
+      firstSeedInput !== null &&
+      !Array.isArray(firstSeedInput)
+    ) {
+      candidateArgs.push([{ ...(firstSeedInput as Record<string, unknown>) }]);
+    } else if (typeof firstSeedInput === 'string') {
+      candidateArgs.push(['']);
+      candidateArgs.push([firstSeedInput]);
+    } else if (typeof firstSeedInput === 'number') {
+      candidateArgs.push([0]);
+      candidateArgs.push([firstSeedInput]);
+    }
+
+    if (candidateArgs.length === 0) {
+      candidateArgs.push([[]], [[1]], [[1, 2, 3]], [[3, 1, 2, 1]]);
+    }
 
     const tests: ProblemTestCase[] = [];
     for (const args of candidateArgs) {
@@ -237,9 +471,22 @@ export function mergeAndNormalizeTests(
 ) {
   const merged: ProblemTestCase[] = [];
   const seen = new Set<string>();
+  const canonicalInputShape = inferCanonicalInputShape(baseTests);
 
   for (const testCase of [...baseTests, ...generatedTests]) {
-    const signature = `${formatValue(testCase.args)}|${formatValue(testCase.expected)}`;
+    const normalizedArgs = normalizeSingleInputArgs(testCase.args);
+    if (normalizedArgs[0] === undefined) {
+      continue;
+    }
+
+    if (
+      canonicalInputShape &&
+      valueShapeSignature(normalizedArgs[0]) !== canonicalInputShape
+    ) {
+      continue;
+    }
+
+    const signature = `${formatValue(normalizedArgs)}|${formatValue(testCase.expected)}`;
     if (seen.has(signature)) {
       continue;
     }
@@ -247,7 +494,7 @@ export function mergeAndNormalizeTests(
     seen.add(signature);
     merged.push({
       description: testCase.description,
-      args: Array.isArray(testCase.args) ? testCase.args : [testCase.args],
+      args: normalizedArgs,
       expected: testCase.expected,
     });
   }
@@ -261,6 +508,14 @@ export function mergeAndNormalizeTests(
 
 export function looksLowSignalTestSet(testCases: ProblemTestCase[]) {
   if (testCases.length === 0) {
+    return true;
+  }
+
+  if (isIdentityEchoTestSet(testCases)) {
+    return true;
+  }
+
+  if (isFirstElementProjectionTestSet(testCases)) {
     return true;
   }
 

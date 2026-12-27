@@ -1,5 +1,5 @@
+import React from 'react';
 import CodeIcon from '@mui/icons-material/Code';
-import ExploreIcon from '@mui/icons-material/Explore';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import PsychologyIcon from '@mui/icons-material/Psychology';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
@@ -8,20 +8,44 @@ import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
+import FormControl from '@mui/material/FormControl';
 import Grid from '@mui/material/Grid';
+import InputLabel from '@mui/material/InputLabel';
+import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
+import Select, { type SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { AlgorithmPattern } from '../algorithms';
+import {
+  algorithmPatterns,
+  difficultyOptions,
+  type AlgorithmId,
+  type AlgorithmPattern,
+  type Difficulty,
+} from '../algorithms';
+import type { ChallengeSpec } from '../domain/challenge-spec';
 import { inferFunctionName } from '../domain/code-utils';
 import type { ProblemTestCase } from '../domain/types';
-import type { GeneratedProblem } from '../generator';
+import type {
+  AlgoLensWorkspaceRunSummary,
+} from '../AlgoLensWorkspace';
+import type {
+  GeneratedProblem,
+  ProblemQualityCheck,
+  ProblemQualityDiagnostics,
+} from '../generator';
 import type {
   AnswerStatus,
+  GenerationAttemptDiagnostics,
   GenerateStatus,
   HintStatus,
   TestsStatus,
+  ValidationTelemetry,
+  WorkflowPhase,
+  WorkshopStatus,
 } from '../hooks/useAlgoLensSession';
+import type { LlmMessage } from '../llm/types';
 import AlgoLensWorkspace from '../AlgoLensWorkspace';
 import { DetailList } from './DetailList';
 
@@ -29,12 +53,15 @@ type AlgoLensProblemPaneProps = {
   generateStatus: GenerateStatus;
   problem: GeneratedProblem | null;
   canGenerate: boolean;
+  algorithmId: AlgorithmId;
+  difficulty: Difficulty;
   selectedAlgorithm: AlgorithmPattern;
   topic: string;
   targetHintCount: number;
   visibleHintCount: number;
   hintStatus: HintStatus;
   hasReachedHintLimit: boolean;
+  hasSolvedProblem: boolean;
   answerStatus: AnswerStatus;
   hasAnswer: boolean;
   allHints: string[];
@@ -43,23 +70,49 @@ type AlgoLensProblemPaneProps = {
   testsError: string;
   testCases: ProblemTestCase[];
   solutionCode: string;
-  onGenerateProblem: () => void;
+  generationDiagnostics: ProblemQualityDiagnostics | null;
+  generationAttempts: GenerationAttemptDiagnostics[];
+  workshopChat: LlmMessage[];
+  workshopInput: string;
+  workshopStatus: WorkshopStatus;
+  workshopError: string;
+  workshopSpecDraft: ChallengeSpec | null;
+  workflowPhase: WorkflowPhase;
+  frozenSpec: ChallengeSpec | null;
+  validationCategory: string;
+  validationAttempts: number;
+  validationTelemetry: ValidationTelemetry;
+  qualityRejectionCount: number;
+  specFreezeFailureCount: number;
+  validationMessage: string;
+  onWorkshopInputChange: (value: string) => void;
+  onWorkshopSendMessage: () => void;
+  onWorkshopSeedDefaults: () => void;
+  onWorkshopStartChallenge: () => void;
+  onTopicChange: (value: string) => void;
+  onAlgorithmChange: (event: SelectChangeEvent) => void;
+  onDifficultyChange: (event: SelectChangeEvent) => void;
+  onReturnToWorkshop: () => void;
   onShowNextHint: () => void;
   onShowAnswer: () => void;
   onRetryTests: () => void;
   onSolutionCodeChange: (code: string) => void;
+  onTestRunComplete: (summary: AlgoLensWorkspaceRunSummary) => void;
 };
 
 export function AlgoLensProblemPane({
   generateStatus,
   problem,
   canGenerate,
+  algorithmId,
+  difficulty,
   selectedAlgorithm,
   topic,
   targetHintCount,
   visibleHintCount,
   hintStatus,
   hasReachedHintLimit,
+  hasSolvedProblem,
   answerStatus,
   hasAnswer,
   allHints,
@@ -68,12 +121,60 @@ export function AlgoLensProblemPane({
   testsError,
   testCases,
   solutionCode,
-  onGenerateProblem,
+  generationDiagnostics,
+  generationAttempts,
+  workshopChat,
+  workshopInput,
+  workshopStatus,
+  workshopError,
+  workshopSpecDraft,
+  workflowPhase,
+  frozenSpec,
+  validationCategory,
+  validationAttempts,
+  validationTelemetry,
+  qualityRejectionCount,
+  specFreezeFailureCount,
+  validationMessage,
+  onWorkshopInputChange,
+  onWorkshopSendMessage,
+  onWorkshopSeedDefaults,
+  onWorkshopStartChallenge,
+  onTopicChange,
+  onAlgorithmChange,
+  onDifficultyChange,
+  onReturnToWorkshop,
   onShowNextHint,
   onShowAnswer,
   onRetryTests,
   onSolutionCodeChange,
+  onTestRunComplete,
 }: AlgoLensProblemPaneProps) {
+  const problemHeaderRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!problem) {
+      return;
+    }
+
+    problemHeaderRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  }, [problem]);
+
+  const patternRationale =
+    problem?.canonicalMapping.find((item: string) => item.trim().length > 0) ??
+    selectedAlgorithm.canonicalConcept;
+
+  const workflowLabels: Record<WorkflowPhase, string> = {
+    workshop: 'Workshop',
+    'spec-freeze': 'Spec Freeze',
+    validating: 'Validating',
+    'ide-ready': 'IDE Ready',
+    failed: 'Validation Failed',
+  };
+
   return (
     <Grid item xs={12} md={8}>
       <Stack spacing={3}>
@@ -127,31 +228,392 @@ export function AlgoLensProblemPane({
           </Paper>
         )}
 
-        {!problem && generateStatus !== 'generating' && (
+        {workflowPhase === 'workshop' && !problem && (
+          <Card variant="outlined">
+            <CardContent>
+              <Grid container spacing={2}>
+                <Grid item xs={12} md={7}>
+                  <Stack spacing={1.5}>
+                    <Typography variant="h6" component="h3">
+                      Challenge workshop
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Set theme and pattern, then collaborate to shape a clean
+                      challenge spec.
+                    </Typography>
+
+                    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
+                      <Stack spacing={1.25}>
+                        <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                          Workshop setup
+                        </Typography>
+                        <TextField
+                          label="Theme or topic"
+                          value={topic}
+                          onChange={(event) => onTopicChange(event.target.value)}
+                          placeholder="music, soccer, logistics, games"
+                          fullWidth
+                          size="small"
+                        />
+                        <Grid container spacing={1}>
+                          <Grid item xs={12} sm={6}>
+                            <FormControl fullWidth size="small">
+                              <InputLabel id="workshop-algorithm-select-label">
+                                Algorithm
+                              </InputLabel>
+                              <Select
+                                labelId="workshop-algorithm-select-label"
+                                value={algorithmId}
+                                label="Algorithm"
+                                onChange={onAlgorithmChange}
+                              >
+                                {algorithmPatterns.map((option) => (
+                                  <MenuItem key={option.id} value={option.id}>
+                                    {option.label}
+                                  </MenuItem>
+                                ))}
+                              </Select>
+                            </FormControl>
+                          </Grid>
+                          <Grid item xs={12} sm={6}>
+                            <FormControl fullWidth size="small">
+                              <InputLabel id="workshop-difficulty-select-label">
+                                Difficulty
+                              </InputLabel>
+                              <Select
+                                labelId="workshop-difficulty-select-label"
+                                value={difficulty}
+                                label="Difficulty"
+                                onChange={onDifficultyChange}
+                              >
+                                {difficultyOptions.map((option) => (
+                                  <MenuItem key={option.value} value={option.value}>
+                                    {option.label}
+                                  </MenuItem>
+                                ))}
+                              </Select>
+                            </FormControl>
+                          </Grid>
+                        </Grid>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={onWorkshopSeedDefaults}
+                          disabled={!canGenerate || workshopStatus === 'generating'}
+                          sx={{ alignSelf: 'flex-start' }}
+                        >
+                          Generate sane defaults
+                        </Button>
+                      </Stack>
+                    </Paper>
+
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: 1.25,
+                        maxHeight: 320,
+                        minHeight: 220,
+                        overflowY: 'auto',
+                        borderRadius: 2,
+                      }}
+                    >
+                      <Stack spacing={1}>
+                        {workshopChat.length === 0 && (
+                          <Typography variant="caption" color="text.secondary">
+                            Start by describing a theme and desired problem style.
+                          </Typography>
+                        )}
+                        {workshopChat.map((message, index) => (
+                          <Paper
+                            key={`workshop-message-${index}`}
+                            variant="outlined"
+                            sx={{
+                              p: 1,
+                              borderRadius: 1.5,
+                              bgcolor:
+                                message.role === 'assistant'
+                                  ? 'transparent'
+                                  : (theme) =>
+                                      theme.palette.mode === 'dark'
+                                        ? 'rgba(87, 243, 51, 0.08)'
+                                        : 'rgba(76, 195, 35, 0.08)',
+                            }}
+                          >
+                            <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
+                              {message.role === 'assistant' ? 'Assistant' : 'You'}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                              {message.content}
+                            </Typography>
+                          </Paper>
+                        ))}
+                      </Stack>
+                    </Paper>
+
+                    <TextField
+                      label="Workshop message"
+                      multiline
+                      minRows={2}
+                      value={workshopInput}
+                      onChange={(event) => onWorkshopInputChange(event.target.value)}
+                      placeholder="Ex: I want a music-themed sliding-window challenge with object input."
+                      fullWidth
+                    />
+                    <Stack direction="row" spacing={1}>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        onClick={onWorkshopSendMessage}
+                        disabled={workshopStatus === 'generating' || workshopInput.trim().length === 0}
+                      >
+                        {workshopStatus === 'generating' ? 'Thinking...' : 'Send'}
+                      </Button>
+                    </Stack>
+
+                    {workshopError && (
+                      <Typography variant="body2" color="warning.main">
+                        {workshopError}
+                      </Typography>
+                    )}
+                  </Stack>
+                </Grid>
+
+                <Grid item xs={12} md={5}>
+                  <Stack spacing={1.25}>
+                    <Typography variant="h6" component="h3">
+                      Live spec card
+                    </Typography>
+                    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, minHeight: 300 }}>
+                      {!workshopSpecDraft ? (
+                        <Typography variant="caption" color="text.secondary">
+                          Waiting for structured JSON spec draft from workshop responses.
+                        </Typography>
+                      ) : (
+                        <Stack spacing={1}>
+                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                            <Chip size="small" label={workshopSpecDraft.algorithmPattern} />
+                            <Chip size="small" label={workshopSpecDraft.difficulty} />
+                            <Chip size="small" label={`v${workshopSpecDraft.version}`} />
+                          </Stack>
+                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                            {workshopSpecDraft.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                            {workshopSpecDraft.problemStatement}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            Input contract: {workshopSpecDraft.inputContract.type}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                            {workshopSpecDraft.inputContract.shapeDescription}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            Examples: {workshopSpecDraft.examples.length}
+                          </Typography>
+                          <Stack spacing={0.35}>
+                            {workshopSpecDraft.examples.slice(0, 2).map((example, index) => (
+                              <Typography
+                                key={`workshop-example-preview-${index}`}
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{ whiteSpace: 'pre-wrap' }}
+                              >
+                                {index + 1}. {JSON.stringify(example.input)} {'->'} {JSON.stringify(example.output)}
+                              </Typography>
+                            ))}
+                          </Stack>
+                        </Stack>
+                      )}
+                    </Paper>
+
+                    <Button
+                      variant="contained"
+                      size="small"
+                      onClick={onWorkshopStartChallenge}
+                      disabled={!workshopSpecDraft || workshopStatus === 'generating'}
+                    >
+                      Start challenge from spec
+                    </Button>
+                  </Stack>
+                </Grid>
+              </Grid>
+            </CardContent>
+          </Card>
+        )}
+
+        {!problem && generateStatus !== 'generating' && workflowPhase !== 'workshop' && (
           <Paper variant="outlined" sx={{ p: { xs: 2.75, sm: 3.25 }, borderRadius: 3 }}>
             <Typography variant="h6" gutterBottom>
               Your challenge appears here after generation.
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Click Generate problem to start.
+              Use workshop chat to draft a spec, then start the challenge from
+              the live spec card.
             </Typography>
-            {generateStatus === 'error' && (
-              <Button
-                variant="contained"
-                size="small"
-                onClick={onGenerateProblem}
-                disabled={!canGenerate}
-                sx={{ mt: 1.5 }}
-              >
-                Try generating problem again
-              </Button>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={onReturnToWorkshop}
+              sx={{ mt: 1.5 }}
+            >
+              Return to workshop
+            </Button>
+          </Paper>
+        )}
+
+        {generationDiagnostics && generateStatus !== 'generating' && (
+          <Card variant="outlined">
+            <CardContent>
+              <Stack spacing={1.5}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'flex-start', sm: 'center' }}
+                >
+                  <Typography variant="h6" component="h3">
+                    Generation quality diagnostics
+                  </Typography>
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Chip
+                      size="small"
+                      color={generationDiagnostics.passed ? 'success' : 'warning'}
+                      label={generationDiagnostics.passed ? 'Accepted' : 'Rejected'}
+                    />
+                    <Chip
+                      size="small"
+                      color={generationDiagnostics.score >= 8 ? 'success' : 'default'}
+                      label={`Quality ${generationDiagnostics.score}/10`}
+                    />
+                  </Stack>
+                </Stack>
+
+                <Typography variant="body2" color="text.secondary">
+                  Attempt history: {generationAttempts.length > 0
+                    ? generationAttempts
+                        .map(
+                          (attemptResult) =>
+                            `#${attemptResult.attempt} ${attemptResult.diagnostics.passed ? 'pass' : 'fail'} (${attemptResult.diagnostics.score}/10)`,
+                        )
+                        .join(' | ')
+                    : 'none'}
+                </Typography>
+
+                <Stack spacing={0.9}>
+                  {generationDiagnostics.checks.map((check: ProblemQualityCheck) => (
+                    <Stack
+                      key={check.key}
+                      direction={{ xs: 'column', sm: 'row' }}
+                      spacing={1}
+                      justifyContent="space-between"
+                      alignItems={{ xs: 'flex-start', sm: 'center' }}
+                      sx={{
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        borderRadius: 1.5,
+                        px: 1,
+                        py: 0.75,
+                      }}
+                    >
+                      <Box>
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          {check.label}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {check.detail}
+                        </Typography>
+                      </Box>
+                      <Chip
+                        size="small"
+                        color={check.passed ? 'success' : 'warning'}
+                        label={check.passed ? 'PASS' : 'FAIL'}
+                      />
+                    </Stack>
+                  ))}
+                </Stack>
+              </Stack>
+            </CardContent>
+          </Card>
+        )}
+
+        {frozenSpec && (
+          <Card variant="outlined">
+            <CardContent>
+              <Stack spacing={1.25}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'flex-start', sm: 'center' }}
+                >
+                  <Typography variant="h6" component="h3">
+                    Spec freeze contract
+                  </Typography>
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Chip size="small" label={`v${frozenSpec.version}`} />
+                    <Chip size="small" label={workflowLabels[workflowPhase]} color={workflowPhase === 'ide-ready' ? 'success' : 'default'} />
+                  </Stack>
+                </Stack>
+
+                <Typography variant="body2" color="text.secondary">
+                  Input contract: {frozenSpec.inputContract.type} - {frozenSpec.inputContract.shapeDescription}
+                </Typography>
+
+                <Typography variant="body2" color="text.secondary">
+                  Frozen examples: {frozenSpec.examples.length}
+                </Typography>
+
+                <Typography variant="body2" color="text.secondary">
+                  Validation attempts used: {validationAttempts}
+                </Typography>
+
+                <Stack spacing={0.75}>
+                  {frozenSpec.examples.slice(0, 3).map((example, index) => (
+                    <Typography key={`frozen-spec-example-${index}`} variant="caption" color="text.secondary">
+                      Example {index + 1}: Input {JSON.stringify(example.input)} {'->'} Output {JSON.stringify(example.output)}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Stack>
+            </CardContent>
+          </Card>
+        )}
+
+        {workflowPhase === 'failed' && validationMessage && (
+          <Paper
+            variant="outlined"
+            sx={{
+              p: 1.75,
+              borderRadius: 2,
+              borderColor: 'warning.main',
+            }}
+          >
+            <Typography variant="body2" color="warning.main" sx={{ fontWeight: 700 }}>
+              Validation gate failed
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              {validationMessage}
+            </Typography>
+            {validationCategory && (
+              <Typography variant="caption" color="warning.main" sx={{ display: 'block', mt: 0.5 }}>
+                Category: {validationCategory}
+              </Typography>
             )}
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+              <Chip size="small" label={`Signature ${validationTelemetry.SIGNATURE_INVALID}`} />
+              <Chip size="small" label={`Timeout ${validationTelemetry.EXECUTION_TIMEOUT}`} />
+              <Chip size="small" label={`Mismatch ${validationTelemetry.OUTPUT_MISMATCH}`} />
+              <Chip size="small" label={`Runtime ${validationTelemetry.RUNTIME_EXCEPTION}`} />
+              <Chip size="small" label={`Quality rejects ${qualityRejectionCount}`} />
+              <Chip size="small" label={`Spec freeze ${specFreezeFailureCount}`} />
+            </Stack>
           </Paper>
         )}
 
         {problem && (
           <>
             <Paper
+              ref={problemHeaderRef}
               variant="outlined"
               sx={{
                 p: { xs: 2.5, sm: 3 },
@@ -181,105 +643,94 @@ export function AlgoLensProblemPane({
               <Typography variant="body1" color="text.secondary">
                 {problem.problemStatement}
               </Typography>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                sx={{ mt: 2 }}
+              >
+                <PsychologyIcon color="primary" sx={{ mt: 0.15 }} />
+                <Typography variant="body2" color="text.secondary">
+                  <Box component="span" sx={{ color: 'text.primary', fontWeight: 700 }}>
+                    Why this pattern:
+                  </Box>{' '}
+                  {patternRationale}
+                </Typography>
+              </Stack>
             </Paper>
 
-            <Grid container spacing={2.5}>
-              <Grid item xs={12} sm={6}>
-                <Card variant="outlined" sx={{ height: '100%' }}>
-                  <CardContent>
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-                      <ExploreIcon color="primary" />
-                      <Typography variant="h6" component="h3">
-                        Examples
-                      </Typography>
-                    </Stack>
-                    <DetailList items={problem.examples} />
-                  </CardContent>
-                </Card>
-              </Grid>
-
-              <Grid item xs={12} sm={6}>
-                <Card variant="outlined" sx={{ height: '100%' }}>
-                  <CardContent>
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-                      <LightbulbIcon color="primary" />
-                      <Typography variant="h6" component="h3">
-                        Hints
-                      </Typography>
-                    </Stack>
-                    <Stack spacing={1.25}>
-                      <Typography variant="body2" color="text.secondary">
-                        Hints are generated from your current code. Reveal up to {targetHintCount}, then unlock a full walkthrough.
-                      </Typography>
-                      {!hasReachedHintLimit ? (
-                        <Button
-                          variant="outlined"
-                          size="small"
-                          onClick={onShowNextHint}
-                          disabled={hintStatus === 'generating'}
-                          sx={{ alignSelf: 'flex-start' }}
-                        >
-                          {hintStatus === 'generating'
-                            ? 'Generating hint...'
-                            : `Show me a hint (${Math.min(
-                                visibleHintCount + 1,
-                                targetHintCount,
-                              )}/${targetHintCount})`}
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="contained"
-                          size="small"
-                          onClick={onShowAnswer}
-                          disabled={answerStatus === 'generating' || hasAnswer}
-                          sx={{ alignSelf: 'flex-start' }}
-                        >
-                          {answerStatus === 'generating'
-                            ? 'Generating walkthrough...'
-                            : hasAnswer
-                              ? 'Solution walkthrough ready'
-                              : 'Walk me through the solution'}
-                        </Button>
-                      )}
-                      {visibleHintCount > 0 && (
-                        <DetailList items={allHints.slice(0, visibleHintCount)} />
-                      )}
-                      {hasAnswer && (
-                        <Box
-                          component="pre"
-                          sx={{
-                            m: 0,
-                            p: 1.25,
-                            borderRadius: 2,
-                            border: '1px solid',
-                            borderColor: 'divider',
-                            whiteSpace: 'pre-wrap',
-                            fontSize: 13,
-                            lineHeight: 1.5,
-                            bgcolor: (theme) =>
-                              theme.palette.mode === 'dark'
-                                ? 'rgba(7, 10, 18, 0.72)'
-                                : 'rgba(242, 245, 251, 0.95)',
-                          }}
-                        >
-                          {answerText}
-                        </Box>
-                      )}
-                    </Stack>
-                  </CardContent>
-                </Card>
-              </Grid>
-            </Grid>
-
-            <Card variant="outlined">
+            <Card variant="outlined" sx={{ height: '100%' }}>
               <CardContent>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.5 }}>
-                  <PsychologyIcon color="primary" />
-                  <Typography variant="h5" component="h3">
-                    Canonical algorithm mapping
+                  <LightbulbIcon color="primary" />
+                  <Typography variant="h6" component="h3">
+                    Hints
                   </Typography>
                 </Stack>
-                <DetailList items={problem.canonicalMapping} />
+                <Stack spacing={1.25}>
+                  <Typography variant="body2" color="text.secondary">
+                    Hints are generated from your current code. Reveal up to {targetHintCount}, then unlock a full walkthrough.
+                  </Typography>
+                  {hasSolvedProblem && (
+                    <Typography variant="body2" color="success.main">
+                      All tests passed. Nice work. Walkthrough is unlocked.
+                    </Typography>
+                  )}
+                  {!hasReachedHintLimit ? (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={onShowNextHint}
+                      disabled={hintStatus === 'generating'}
+                      sx={{ alignSelf: 'flex-start' }}
+                    >
+                      {hintStatus === 'generating'
+                        ? 'Generating hint...'
+                        : `Show me a hint (${Math.min(
+                            visibleHintCount + 1,
+                            targetHintCount,
+                          )}/${targetHintCount})`}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="contained"
+                      size="small"
+                      onClick={onShowAnswer}
+                      disabled={answerStatus === 'generating' || hasAnswer}
+                      sx={{ alignSelf: 'flex-start' }}
+                    >
+                      {answerStatus === 'generating'
+                        ? 'Generating walkthrough...'
+                        : hasAnswer
+                          ? 'Solution walkthrough ready'
+                          : 'Walk me through the solution'}
+                    </Button>
+                  )}
+                  {visibleHintCount > 0 && (
+                    <DetailList items={allHints.slice(0, visibleHintCount)} />
+                  )}
+                  {hasAnswer && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 1.25,
+                        borderRadius: 2,
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        whiteSpace: 'pre-wrap',
+                        fontSize: 13,
+                        lineHeight: 1.5,
+                        bgcolor: (theme) =>
+                          theme.palette.mode === 'dark'
+                            ? 'rgba(7, 10, 18, 0.72)'
+                            : 'rgba(242, 245, 251, 0.95)',
+                      }}
+                    >
+                      {answerText}
+                    </Box>
+                  )}
+                </Stack>
               </CardContent>
             </Card>
 
@@ -314,6 +765,7 @@ export function AlgoLensProblemPane({
                     testCases={testCases}
                     onRetryTests={onRetryTests}
                     onSolutionCodeChange={onSolutionCodeChange}
+                    onTestRunComplete={onTestRunComplete}
                   />
                 </Stack>
               </CardContent>

@@ -12,6 +12,7 @@ import Grid from '@mui/material/Grid';
 import Select, { SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { AlgoLensWorkspaceRunSummary } from './AlgoLensWorkspace';
 import { AlgoLensControlCard } from './components/AlgoLensControlCard';
 import { AlgoLensProblemPane } from './components/AlgoLensProblemPane';
 import {
@@ -21,9 +22,21 @@ import {
 } from './algorithms';
 import {
   buildGenerationMessages,
+  evaluateGeneratedProblemQuality,
   parseGeneratedProblem,
   supportsBrowserLLM,
+  type GeneratedProblem,
+  type ProblemQualityDiagnostics,
 } from './generator';
+import {
+  buildChallengeSpec,
+  parseWorkshopSpec,
+  type ChallengeSpec,
+} from './domain/challenge-spec';
+import {
+  validateChallengeSpec,
+  type ValidationErrorCategory,
+} from './domain/challenge-validator';
 import {
   sanitizeRunnableCode,
 } from './domain/code-utils';
@@ -38,16 +51,180 @@ import {
 import type { ProblemTestCase } from './domain/types';
 import { requestCompletionText } from './llm/completion';
 import {
+  buildImplementationMessages,
   buildAnswerMessages,
   buildHintMessages,
   buildTestGenerationMessages,
+  buildWorkshopMessages,
 } from './llm/prompts';
+import type { LlmMessage } from './llm/types';
 import type { WebLLMEngine } from './llm/types';
 import { useAlgoLensSession } from './hooks/useAlgoLensSession';
 
 const generationMaxTokens = 1800;
 const targetHintCount = 5;
 const minimumTestCount = 4;
+const maxGenerationAttempts = 4;
+const maxValidationAttempts = 3;
+const workshopMaxTokens = 900;
+const implementationMaxTokens = 1400;
+
+type ImplementationPayload = {
+  starterCode: string;
+  referenceSolution: string;
+};
+
+function parseImplementationPayload(raw: string): ImplementationPayload | null {
+  const firstBrace = raw.indexOf('{');
+  const lastBrace = raw.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as {
+      starterCode?: unknown;
+      referenceSolution?: unknown;
+    };
+
+    const starterCode =
+      typeof parsed.starterCode === 'string' ? parsed.starterCode.trim() : '';
+    const referenceSolution =
+      typeof parsed.referenceSolution === 'string'
+        ? parsed.referenceSolution.trim()
+        : '';
+
+    if (!starterCode || !referenceSolution) {
+      return null;
+    }
+
+    return {
+      starterCode,
+      referenceSolution,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildProblemFromSpec(
+  spec: ChallengeSpec,
+  algorithmLabel: string,
+  implementation: ImplementationPayload,
+): GeneratedProblem {
+  const examples = spec.examples
+    .map(
+      (example) =>
+        `Input: ${JSON.stringify(example.input)} Output: ${JSON.stringify(example.output)}`,
+    )
+    .slice(0, 4);
+
+  const canonicalMapping = [
+    `Apply ${algorithmLabel} state transitions over the frozen input contract.`,
+    `Input contract: ${spec.inputContract.shapeDescription}`,
+    ...spec.constraints.slice(0, 2),
+    ...spec.edgeCases.slice(0, 1).map((edgeCase) => `Edge case focus: ${edgeCase}`),
+  ].slice(0, 5);
+
+  return {
+    title: spec.title,
+    problemStatement: spec.problemStatement,
+    examples,
+    canonicalMapping,
+    starterCode: implementation.starterCode,
+    solutionCode: implementation.referenceSolution,
+  };
+}
+
+function cleanHintCandidate(text: string) {
+  return text
+    .replace(/^[-*]\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isPromptEchoHint(text: string) {
+  const normalized = text.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return true;
+  }
+
+  return (
+    /problem title:|problem statement:|algorithm:|starter code:|reference solution:/i.test(
+      normalized,
+    ) ||
+    /generate one new hint|previously shown hints|student current code|do not reveal/i.test(
+      normalized,
+    ) ||
+    normalized.length < 24
+  );
+}
+
+function extractWalkthroughText(answer: string) {
+  const match = answer.match(
+    /WALKTHROUGH\s*:\s*([\s\S]*?)(?:\n\s*SOLUTION_CODE\s*:|$)/i,
+  );
+  if (match?.[1]?.trim()) {
+    return match[1].trim();
+  }
+
+  return answer.trim();
+}
+
+function buildGuaranteedAnswerText(
+  walkthroughText: string,
+  referenceSolution: string,
+  algorithmLabel: string,
+) {
+  const safeWalkthrough = walkthroughText.trim()
+    ? walkthroughText.trim()
+    : `Use ${algorithmLabel} to process the input incrementally, maintain only the necessary state at each step, and handle edge cases before your main loop.`;
+
+  const safeSolution = referenceSolution.trim()
+    ? referenceSolution.trim()
+    : `function solveChallenge(input) {\n  return null;\n}`;
+
+  return `WALKTHROUGH:\n${safeWalkthrough}\n\nSOLUTION_CODE:\n${safeSolution}`;
+}
+
+function normalizeWalkthroughText(text: string) {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\r/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function isLowSignalWalkthrough(text: string) {
+  const normalized = normalizeWalkthroughText(text).toLowerCase();
+  if (!normalized || normalized.length < 80) {
+    return true;
+  }
+
+  return (
+    /would you like|step backward|here is a breakdown|real-world tests|hardcoded/i.test(
+      normalized,
+    ) ||
+    /your code|student code|fails? tests?/i.test(normalized)
+  );
+}
+
+function buildCanonicalWalkthrough(problem: GeneratedProblem, algorithmLabel: string) {
+  const firstExample = problem.examples[0]?.replace(/\s+/g, ' ').trim();
+
+  return [
+    `1. Translate the prompt into a dynamic ${algorithmLabel} pass over the input data structure.`,
+    '2. Initialize the output container and any algorithm state before the loop starts.',
+    '3. Traverse the input while comparing current values dynamically from the input itself instead of hardcoded literals.',
+    '4. Update the state each step and append to the output only when the rule from the problem statement is satisfied.',
+    '5. Return the final output after processing the full input.',
+    'Complexity: use a single linear traversal where possible for O(n) time; extra space depends on output and state.',
+    firstExample ? `Sanity check with Example 1: ${firstExample}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
 
 function waitForPaint() {
   return new Promise<void>((resolve) => {
@@ -93,6 +270,22 @@ export default function AlgoLensDemo() {
     allHints,
     visibleHintCount,
     answerText,
+    hasSolvedProblem,
+    generationDiagnostics,
+    generationAttempts,
+    workshopChat,
+    workshopInput,
+    workshopStatus,
+    workshopError,
+    workshopSpecDraft,
+    workflowPhase,
+    frozenSpec,
+    validationCategory,
+    validationMessage,
+    validationAttempts,
+    validationTelemetry,
+    qualityRejectionCount,
+    specFreezeFailureCount,
   } = state;
 
   const setTopic = (value: string) => setValue('topic', value);
@@ -116,24 +309,40 @@ export default function AlgoLensDemo() {
   const setAnswerStatus = (value: typeof answerStatus) =>
     setValue('answerStatus', value);
   const setAnswerText = (value: string) => setValue('answerText', value);
-  const setAllHints = (
-    value: string[] | ((previous: string[]) => string[]),
-  ) => {
-    updateValue('allHints', (previous) =>
-      typeof value === 'function'
-        ? value(previous as string[])
-        : value,
-    );
-  };
-  const setVisibleHintCount = (
-    value: number | ((previous: number) => number),
-  ) => {
-    updateValue('visibleHintCount', (previous) =>
-      typeof value === 'function'
-        ? value(previous as number)
-        : value,
-    );
-  };
+  const setAllHints = React.useCallback(
+    (value: string[] | ((previous: string[]) => string[])) => {
+      updateValue('allHints', (previous) =>
+        typeof value === 'function'
+          ? value(previous as string[])
+          : value,
+      );
+    },
+    [updateValue],
+  );
+  const setVisibleHintCount = React.useCallback(
+    (value: number | ((previous: number) => number)) => {
+      updateValue('visibleHintCount', (previous) =>
+        typeof value === 'function'
+          ? value(previous as number)
+          : value,
+      );
+    },
+    [updateValue],
+  );
+  const setWorkshopInput = (value: string) => setValue('workshopInput', value);
+  const setWorkshopError = (value: string) => setValue('workshopError', value);
+  const incrementValidationTelemetry = React.useCallback(
+    (category: ValidationErrorCategory) => {
+      updateValue('validationTelemetry', (previous) => {
+        const current = previous as typeof validationTelemetry;
+        return {
+          ...current,
+          [category]: (current[category] ?? 0) + 1,
+        };
+      });
+    },
+    [updateValue, validationTelemetry],
+  );
   const setTestGenerationAttempt = (
     value: number | ((previous: number) => number),
   ) => {
@@ -149,6 +358,7 @@ export default function AlgoLensDemo() {
   const isBusy = loadStatus === 'loading' || generateStatus === 'generating';
   const canGenerate = loadStatus === 'ready' && !isBusy;
   const hasReachedHintLimit = visibleHintCount >= targetHintCount;
+  const hasUnlockedWalkthrough = hasReachedHintLimit || hasSolvedProblem;
   const hasAnswer = Boolean(answerText.trim());
 
   const refreshDiagnostics = React.useCallback(() => {
@@ -201,6 +411,7 @@ export default function AlgoLensDemo() {
         answerText: '',
         allHints: [],
         visibleHintCount: 0,
+        hasSolvedProblem: false,
       });
       return;
     }
@@ -248,12 +459,8 @@ export default function AlgoLensDemo() {
           return parseFlexibleTestsPayload(text);
         };
 
-        const referenceTests = buildTestsFromReferenceSolution(
-          referenceSolution,
-          minimumTestCount,
-        );
         let candidateTests = mergeAndNormalizeTests(
-          [...inferredTests, ...referenceTests],
+          inferredTests,
           [],
           minimumTestCount,
         );
@@ -262,7 +469,26 @@ export default function AlgoLensDemo() {
           candidateTests.length < minimumTestCount ||
           looksLowSignalTestSet(candidateTests)
         ) {
-          const generatedTests = await requestGeneratedTests(candidateTests);
+          const referenceTests = buildTestsFromReferenceSolution(
+            referenceSolution,
+            minimumTestCount + 2,
+            candidateTests.length > 0 ? candidateTests : inferredTests,
+          );
+          candidateTests = mergeAndNormalizeTests(
+            candidateTests,
+            referenceTests,
+            minimumTestCount,
+          );
+        }
+
+        if (
+          candidateTests.length < minimumTestCount ||
+          looksLowSignalTestSet(candidateTests)
+        ) {
+          const generatedTests = await requestGeneratedTests(
+            candidateTests,
+            'Keep tests strictly aligned with EXAMPLES and use one input argument per case.',
+          );
           candidateTests = mergeAndNormalizeTests(
             candidateTests,
             generatedTests,
@@ -281,6 +507,22 @@ export default function AlgoLensDemo() {
           candidateTests = mergeAndNormalizeTests(
             candidateTests,
             repairedTests,
+            minimumTestCount,
+          );
+        }
+
+        if (
+          candidateTests.length < minimumTestCount ||
+          looksLowSignalTestSet(candidateTests)
+        ) {
+          const finalReferenceTests = buildTestsFromReferenceSolution(
+            referenceSolution,
+            minimumTestCount + 4,
+            candidateTests.length > 0 ? candidateTests : inferredTests,
+          );
+          candidateTests = mergeAndNormalizeTests(
+            candidateTests,
+            finalReferenceTests,
             minimumTestCount,
           );
         }
@@ -358,11 +600,40 @@ export default function AlgoLensDemo() {
     engineRef.current = null;
     workerRef.current?.terminate();
     workerRef.current = null;
-    setModelId(event.target.value);
-    setLoadStatus('idle');
-    setProgressText('Model not loaded yet.');
-    setProgressValue(0);
-    setProblem(null);
+    patchValues({
+      modelId: event.target.value,
+      loadStatus: 'idle',
+      progressText: 'Model not loaded yet.',
+      progressValue: 0,
+      problem: null,
+      hasSolvedProblem: false,
+      generationDiagnostics: null,
+      generationAttempts: [],
+      workflowPhase: 'workshop',
+      frozenSpec: null,
+      validationCategory: '',
+      validationMessage: '',
+      validationAttempts: 0,
+      validationTelemetry: {
+        SIGNATURE_INVALID: 0,
+        EXECUTION_TIMEOUT: 0,
+        OUTPUT_MISMATCH: 0,
+        RUNTIME_EXCEPTION: 0,
+      },
+      qualityRejectionCount: 0,
+      specFreezeFailureCount: 0,
+      workshopChat: [
+        {
+          role: 'assistant',
+          content:
+            'Tell me your theme and preferred algorithm style, and we can co-design a challenge spec before generating code.',
+        },
+      ],
+      workshopInput: '',
+      workshopStatus: 'idle',
+      workshopError: '',
+      workshopSpecDraft: null,
+    });
   };
 
   const loadModel = async () => {
@@ -476,6 +747,337 @@ export default function AlgoLensDemo() {
     }
   };
 
+  const sendWorkshopMessage = async () => {
+    const trimmedInput = workshopInput.trim();
+    if (!trimmedInput) {
+      return;
+    }
+
+    const sendMessage = async (messageContent: string) => {
+      if (!engineRef.current) {
+        setWorkshopError('Load the local model before using workshop chat.');
+        return;
+      }
+
+      const nextHistory: LlmMessage[] = [
+        ...workshopChat,
+        {
+          role: 'user',
+          content: messageContent,
+        },
+      ];
+
+      patchValues({
+        workshopChat: nextHistory,
+        workshopInput: '',
+        workshopStatus: 'generating',
+        workshopError: '',
+        workflowPhase: 'workshop',
+        generateStatus: 'idle',
+        error: '',
+      });
+
+      try {
+        const assistantText = (
+          await requestCompletionText(engineRef.current, {
+            messages: buildWorkshopMessages(nextHistory),
+            temperature: 0.5,
+            maxTokens: workshopMaxTokens,
+          })
+        ).trim();
+
+        const updatedHistory: LlmMessage[] = [
+          ...nextHistory,
+          {
+            role: 'assistant',
+            content: assistantText,
+          },
+        ];
+
+        const parsedSpec = parseWorkshopSpec(
+          assistantText,
+          selectedAlgorithm.id,
+          difficulty,
+        );
+
+        patchValues({
+          workshopChat: updatedHistory,
+          workshopStatus: 'idle',
+          workshopSpecDraft: parsedSpec ?? workshopSpecDraft,
+        });
+
+        if (parsedSpec) {
+          appendLog('Workshop produced a structured spec draft.');
+        }
+      } catch (caught) {
+        const message =
+          caught instanceof Error
+            ? caught.message
+            : 'Workshop chat request failed.';
+        patchValues({
+          workshopStatus: 'error',
+          workshopError: message,
+        });
+        appendLog(`Workshop failed: ${message}`);
+      }
+    };
+
+    await sendMessage(trimmedInput);
+  };
+
+  const seedWorkshopDefaults = async () => {
+    if (!engineRef.current) {
+      setWorkshopError('Load the local model before generating defaults.');
+      return;
+    }
+
+    const defaultTopic = topic.trim() || 'music';
+    const seedPrompt = `Create a sane default workshop spec for this challenge.
+Theme/topic: ${defaultTopic}
+Algorithm pattern: ${selectedAlgorithm.id}
+Difficulty: ${difficulty}
+
+Requirements:
+- Keep the challenge deterministic and practical.
+- Use solveChallenge(input) with exactly one parameter.
+- Provide at least 2 examples with valid JSON literals.
+- Return the markdown JSON spec block when ready.`;
+
+    const nextHistory: LlmMessage[] = [
+      ...workshopChat,
+      {
+        role: 'user',
+        content: seedPrompt,
+      },
+    ];
+
+    patchValues({
+      workshopChat: nextHistory,
+      workshopStatus: 'generating',
+      workshopError: '',
+      workflowPhase: 'workshop',
+      generateStatus: 'idle',
+      error: '',
+    });
+
+    try {
+      const assistantText = (
+        await requestCompletionText(engineRef.current, {
+          messages: buildWorkshopMessages(nextHistory),
+          temperature: 0.5,
+          maxTokens: workshopMaxTokens,
+        })
+      ).trim();
+
+      const updatedHistory: LlmMessage[] = [
+        ...nextHistory,
+        {
+          role: 'assistant',
+          content: assistantText,
+        },
+      ];
+
+      const parsedSpec = parseWorkshopSpec(
+        assistantText,
+        selectedAlgorithm.id,
+        difficulty,
+      );
+
+      patchValues({
+        workshopChat: updatedHistory,
+        workshopStatus: 'idle',
+        workshopSpecDraft: parsedSpec ?? workshopSpecDraft,
+      });
+
+      if (parsedSpec) {
+        appendLog('Seeded workshop defaults and produced structured spec draft.');
+      }
+    } catch (caught) {
+      const message =
+        caught instanceof Error
+          ? caught.message
+          : 'Workshop chat request failed.';
+      patchValues({
+        workshopStatus: 'error',
+        workshopError: message,
+      });
+      appendLog(`Workshop failed: ${message}`);
+    }
+  };
+
+  const returnToWorkshop = () => {
+    patchValues({
+      workflowPhase: 'workshop',
+      generateStatus: 'idle',
+      error: '',
+      validationCategory: '',
+      validationMessage: '',
+    });
+  };
+
+  const generateProblemFromSpec = async (spec: ChallengeSpec) => {
+    if (!engineRef.current) {
+      return;
+    }
+
+    try {
+      setGenerateStatus('generating');
+      setError('');
+      setTestsError('');
+      patchValues({
+        hasSolvedProblem: false,
+        generationDiagnostics: null,
+        generationAttempts: [],
+        workflowPhase: 'spec-freeze',
+        frozenSpec: spec,
+        validationCategory: '',
+        validationMessage: '',
+        validationAttempts: 0,
+      });
+      setProblem(null);
+      appendLog('Starting challenge generation from frozen workshop spec.');
+
+      const temperatures = [0.35, 0.25, 0.2, 0.15];
+      const attempts = [] as typeof generationAttempts;
+
+      let acceptedProblem: GeneratedProblem | null = null;
+      let acceptedDiagnostics: ProblemQualityDiagnostics | null = null;
+      let validationRetryNote = '';
+      let validationFailureCategory: ValidationErrorCategory | '' = '';
+      let validationFailureMessage = '';
+      let totalValidationAttempts = 0;
+
+      for (
+        let attempt = 0;
+        attempt < Math.min(maxGenerationAttempts, temperatures.length);
+        attempt += 1
+      ) {
+        const implementationText = await requestCompletionText(engineRef.current, {
+          messages: buildImplementationMessages({
+            spec,
+            algorithmLabel: selectedAlgorithm.label,
+            retryNote: validationRetryNote,
+          }),
+          temperature: temperatures[attempt] ?? 0.2,
+          maxTokens: implementationMaxTokens,
+        });
+
+        const implementation = parseImplementationPayload(implementationText);
+        if (!implementation) {
+          updateValue(
+            'qualityRejectionCount',
+            (previous) => (previous as number) + 1,
+          );
+          validationRetryNote =
+            'Previous response did not return valid JSON implementation payload. Return only the required JSON object with starterCode and referenceSolution.';
+          appendLog(
+            `Implementation attempt ${attempt + 1} returned invalid payload; retrying.`,
+          );
+          continue;
+        }
+
+        const candidateProblem = buildProblemFromSpec(
+          spec,
+          selectedAlgorithm.label,
+          implementation,
+        );
+        const diagnostics = evaluateGeneratedProblemQuality(candidateProblem);
+        attempts.push({
+          attempt: attempt + 1,
+          diagnostics,
+        });
+
+        patchValues({ workflowPhase: 'validating' });
+        const validation = validateChallengeSpec(spec, candidateProblem.solutionCode);
+        totalValidationAttempts += 1;
+
+        if (!validation.success) {
+          validationFailureCategory = validation.errorCategory ?? 'RUNTIME_EXCEPTION';
+          validationFailureMessage =
+            validation.errorMessage ??
+            'Validation failed while executing reference solution against spec examples.';
+          incrementValidationTelemetry(validationFailureCategory);
+          validationRetryNote =
+            `Previous implementation failed validation (${validationFailureCategory}): ${validationFailureMessage}. Fix the implementation while keeping the same spec.`;
+          patchValues({
+            workflowPhase: 'spec-freeze',
+            validationCategory: validationFailureCategory,
+            validationMessage: validationFailureMessage,
+            validationAttempts: totalValidationAttempts,
+          });
+
+          if (totalValidationAttempts >= maxValidationAttempts) {
+            appendLog(
+              `Validation retry budget reached (${maxValidationAttempts}); stopping.`,
+            );
+            break;
+          }
+
+          continue;
+        }
+
+        acceptedProblem = candidateProblem;
+        acceptedDiagnostics = diagnostics;
+        appendLog(`Implementation attempt ${attempt + 1} accepted after validation.`);
+        break;
+      }
+
+      patchValues({
+        generationAttempts: attempts,
+        generationDiagnostics: acceptedDiagnostics,
+        validationAttempts: totalValidationAttempts,
+      });
+
+      if (!acceptedProblem) {
+        patchValues({
+          workflowPhase: 'failed',
+          validationCategory: validationFailureCategory,
+          validationMessage:
+            validationFailureMessage ||
+            'Could not produce a validated implementation from workshop spec.',
+        });
+        throw new Error(
+          validationFailureMessage ||
+            'Generation from workshop spec failed validation and retry budgets.',
+        );
+      }
+
+      patchValues({
+        workflowPhase: 'ide-ready',
+        frozenSpec: spec,
+        validationCategory: '',
+        validationMessage: '',
+      });
+      setProblem(acceptedProblem);
+      setGenerateStatus('complete');
+      appendLog('Challenge generated from workshop spec.');
+    } catch (caught) {
+      const message =
+        caught instanceof Error
+          ? caught.message
+          : 'Spec-driven generation failed.';
+      setGenerateStatus('error');
+      setError(message);
+      appendLog(`Spec-driven generation failed: ${message}`);
+    }
+  };
+
+  const startChallengeFromWorkshop = async () => {
+    if (!workshopSpecDraft) {
+      setWorkshopError(
+        'Workshop needs a valid JSON spec draft before starting the challenge.',
+      );
+      return;
+    }
+
+    patchValues({
+      frozenSpec: workshopSpecDraft,
+      workflowPhase: 'spec-freeze',
+      workshopError: '',
+    });
+    await generateProblemFromSpec(workshopSpecDraft);
+  };
+
   const generateProblem = async () => {
     if (!engineRef.current) {
       return;
@@ -485,19 +1087,184 @@ export default function AlgoLensDemo() {
       setGenerateStatus('generating');
       setError('');
       setTestsError('');
+      patchValues({
+        hasSolvedProblem: false,
+        generationDiagnostics: null,
+        generationAttempts: [],
+        workflowPhase: 'spec-freeze',
+        frozenSpec: null,
+        validationCategory: '',
+        validationMessage: '',
+        validationAttempts: 0,
+      });
       setProblem(null);
       appendLog(`Generating ${selectedAlgorithm.label} problem for ${topic}.`);
-      const content = await requestCompletionText(engineRef.current, {
-        messages: buildGenerationMessages({
+      const baseRetryNotes = [
+        '',
+        'Previous output was low quality. Provide concrete story details, exactly 4 valid EXAMPLES lines (Input/Output JSON), and ensure starter code is incomplete while solution code is correct and non-trivial. Every EXAMPLE must use one input literal for solveChallenge(input).',
+        'Previous output still failed quality checks. Do not repeat templates or placeholders. Return a complete MAPPING section with real bullets, valid solveChallenge code blocks, and 4 realistic examples tied to the same input schema with unique inputs and deterministic outputs.',
+      ];
+      const temperatures = [0.45, 0.35, 0.25, 0.2];
+
+      let parsedProblem: GeneratedProblem | null = null;
+      let frozenSpecCandidate: ChallengeSpec | null = null;
+      let acceptedDiagnostics: ProblemQualityDiagnostics | null = null;
+      const attempts = [] as typeof generationAttempts;
+      let validationRetryNote = '';
+      let validationFailureCategory: ValidationErrorCategory | '' = '';
+      let validationFailureMessage = '';
+      let totalValidationAttempts = 0;
+
+      for (
+        let attempt = 0;
+        attempt < Math.min(maxGenerationAttempts, temperatures.length);
+        attempt += 1
+      ) {
+        const mergedRetryNote = [
+          baseRetryNotes[attempt] ?? baseRetryNotes[baseRetryNotes.length - 1],
+          validationRetryNote,
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const content = await requestCompletionText(engineRef.current, {
+          messages: buildGenerationMessages({
+            topic,
+            algorithm: selectedAlgorithm,
+            difficulty,
+            retryNote: mergedRetryNote,
+          }),
+          temperature: temperatures[attempt] ?? 0.25,
+          maxTokens: generationMaxTokens,
+          stream: false,
+        });
+
+        parsedProblem = parseGeneratedProblem(content, {
           topic,
           algorithm: selectedAlgorithm,
           difficulty,
-        }),
-        temperature: 0.7,
-        maxTokens: generationMaxTokens,
-        stream: false,
+        });
+
+        const diagnostics = evaluateGeneratedProblemQuality(parsedProblem);
+        attempts.push({
+          attempt: attempt + 1,
+          diagnostics,
+        });
+
+        if (diagnostics.passed) {
+          patchValues({ workflowPhase: 'validating' });
+          appendLog(`Generation attempt ${attempt + 1} reached spec validation.`);
+
+          const builtSpec = buildChallengeSpec(
+            parsedProblem,
+            selectedAlgorithm.id,
+            difficulty,
+          );
+
+          if (!builtSpec) {
+            updateValue(
+              'specFreezeFailureCount',
+              (previous) => (previous as number) + 1,
+            );
+            validationRetryNote =
+              'Previous output could not be frozen into a deterministic spec. Ensure every example parses to strict JSON literals and has deterministic output.';
+            validationFailureCategory = 'OUTPUT_MISMATCH';
+            validationFailureMessage =
+              'Spec freeze failed because examples were not deterministic or parseable.';
+            appendLog(
+              `Generation attempt ${attempt + 1} failed spec freeze; retrying.`,
+            );
+            patchValues({
+              workflowPhase: 'spec-freeze',
+              validationCategory: validationFailureCategory,
+              validationMessage: validationFailureMessage,
+            });
+            continue;
+          }
+
+          const validation = validateChallengeSpec(
+            builtSpec,
+            parsedProblem.solutionCode,
+          );
+          totalValidationAttempts += 1;
+
+          if (!validation.success) {
+            validationFailureCategory = validation.errorCategory ?? 'RUNTIME_EXCEPTION';
+            incrementValidationTelemetry(validationFailureCategory);
+            validationFailureMessage =
+              validation.errorMessage ??
+              'Validation failed while executing the generated reference solution.';
+            validationRetryNote =
+              `Previous output failed validation (${validationFailureCategory}): ${validationFailureMessage}. Regenerate with the same single-input schema and ensure solution output matches all examples exactly.`;
+
+            appendLog(
+              `Generation attempt ${attempt + 1} failed validation (${validationFailureCategory}); retrying.`,
+            );
+            patchValues({
+              workflowPhase: 'spec-freeze',
+              validationCategory: validationFailureCategory,
+              validationMessage: validationFailureMessage,
+              validationAttempts: totalValidationAttempts,
+            });
+
+            if (totalValidationAttempts >= maxValidationAttempts) {
+              validationFailureMessage =
+                `${validationFailureMessage} Reached validation retry budget (${maxValidationAttempts}).`;
+              appendLog(
+                `Validation retry budget reached (${maxValidationAttempts}); stopping generation retries.`,
+              );
+              break;
+            }
+            continue;
+          }
+
+          acceptedDiagnostics = diagnostics;
+          frozenSpecCandidate = builtSpec;
+          appendLog(
+            `Generation attempt ${attempt + 1} accepted (quality ${diagnostics.score}/10).`,
+          );
+          break;
+        }
+
+        appendLog(
+          `Generation attempt ${attempt + 1} rejected (quality ${diagnostics.score}/10); retrying with stricter constraints.`,
+        );
+        updateValue(
+          'qualityRejectionCount',
+          (previous) => (previous as number) + 1,
+        );
+      }
+
+      patchValues({
+        generationAttempts: attempts,
+        generationDiagnostics:
+          acceptedDiagnostics ??
+          attempts[attempts.length - 1]?.diagnostics ??
+          null,
+        validationAttempts: totalValidationAttempts,
       });
-      setProblem(parseGeneratedProblem(content));
+
+      if (!parsedProblem || !acceptedDiagnostics || !frozenSpecCandidate) {
+        patchValues({
+          workflowPhase: 'failed',
+          validationCategory: validationFailureCategory,
+          validationMessage:
+            validationFailureMessage ||
+            'Generated problem failed spec freeze or validation checks.',
+        });
+        throw new Error(
+          validationFailureMessage ||
+            'Generated problem quality/validation was too low. Please try again or switch to a larger local model.',
+        );
+      }
+
+      patchValues({
+        workflowPhase: 'ide-ready',
+        frozenSpec: frozenSpecCandidate,
+        validationCategory: '',
+        validationMessage: '',
+      });
+      setProblem(parsedProblem);
       setGenerateStatus('complete');
       appendLog('Problem generated.');
     } catch (caught) {
@@ -522,8 +1289,34 @@ export default function AlgoLensDemo() {
     appendLog('Manual retry requested for test generation.');
   };
 
+  const handleTestRunComplete = React.useCallback(
+    (summary: AlgoLensWorkspaceRunSummary) => {
+      if (!summary.allPassed || hasSolvedProblem) {
+        return;
+      }
+
+      const solvedMessage =
+        'Nice work. Your solution passes all tests, so walkthrough is now unlocked.';
+
+      patchValues({ hasSolvedProblem: true });
+      setAllHints((hints) => dedupeHints([...hints, solvedMessage]));
+      setVisibleHintCount((count) => Math.max(count, 1));
+      appendLog('All tests passed. Hint generation locked and walkthrough unlocked.');
+    },
+    [appendLog, hasSolvedProblem, patchValues, setAllHints, setVisibleHintCount],
+  );
+
   const showNextHint = async () => {
     if (!problem) {
+      return;
+    }
+
+    if (hasSolvedProblem) {
+      const solvedMessage =
+        'Nice work. Your solution already passes all tests, so focus on the walkthrough for deeper insight.';
+      setAllHints((hints) => dedupeHints([...hints, solvedMessage]));
+      setVisibleHintCount((count) => Math.max(count, 1));
+      appendLog('Skipped hint generation because the problem is already solved.');
       return;
     }
 
@@ -542,7 +1335,8 @@ export default function AlgoLensDemo() {
       let generatedHint = '';
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const candidate = (
+        const candidate = cleanHintCandidate(
+          (
           await requestCompletionText(engineRef.current, {
             messages: buildHintMessages({
               problem,
@@ -553,9 +1347,10 @@ export default function AlgoLensDemo() {
             temperature: 0.7,
             maxTokens: 110,
           })
-        ).trim();
+          ).trim(),
+        );
 
-        if (!candidate) {
+        if (!candidate || isPromptEchoHint(candidate)) {
           continue;
         }
 
@@ -612,7 +1407,7 @@ export default function AlgoLensDemo() {
       return;
     }
 
-    if (!hasReachedHintLimit) {
+    if (!hasUnlockedWalkthrough) {
       return;
     }
 
@@ -625,6 +1420,7 @@ export default function AlgoLensDemo() {
     try {
       appendLog('Generating solution walkthrough.');
       let answer = '';
+      const referenceSolution = sanitizeRunnableCode(problem.solutionCode);
 
       if (engineRef.current) {
         answer = (
@@ -632,7 +1428,6 @@ export default function AlgoLensDemo() {
             messages: buildAnswerMessages({
               problem,
               algorithmLabel: selectedAlgorithm.label,
-              userSolutionCode,
             }),
             temperature: 0.2,
             maxTokens: 520,
@@ -640,11 +1435,20 @@ export default function AlgoLensDemo() {
         ).trim();
       }
 
-      if (!answer) {
-        answer = `WALKTHROUGH:\nUse ${selectedAlgorithm.label} to process the input incrementally, maintain only the necessary state at each step, and handle edge cases before your main loop.\n\nSOLUTION_CODE:\n${sanitizeRunnableCode(problem.solutionCode)}`;
-      }
+        const extractedWalkthrough = normalizeWalkthroughText(
+          extractWalkthroughText(answer),
+        );
+        const reliableWalkthrough = isLowSignalWalkthrough(extractedWalkthrough)
+          ? buildCanonicalWalkthrough(problem, selectedAlgorithm.label)
+          : extractedWalkthrough;
 
-      setAnswerText(answer);
+      const finalAnswer = buildGuaranteedAnswerText(
+          reliableWalkthrough,
+        referenceSolution,
+        selectedAlgorithm.label,
+      );
+
+      setAnswerText(finalAnswer);
       setAnswerStatus('idle');
       appendLog('Answer generated.');
     } catch (caught) {
@@ -692,36 +1496,41 @@ export default function AlgoLensDemo() {
 
       <Grid container spacing={3.5} alignItems="stretch">
         <AlgoLensControlCard
-          topic={topic}
-          algorithmId={algorithmId}
-          difficulty={difficulty}
           modelId={modelId}
+          workshopSpecReady={Boolean(workshopSpecDraft)}
           isBusy={isBusy}
-          canGenerate={canGenerate}
           loadStatus={loadStatus}
+          workflowPhase={workflowPhase}
           progressValue={progressValue}
           progressText={progressText}
           error={error}
+          validationAttempts={validationAttempts}
+          validationCategory={validationCategory}
+          validationMessage={validationMessage}
+          maxGenerationAttempts={maxGenerationAttempts}
+          maxValidationAttempts={maxValidationAttempts}
+          validationTelemetry={validationTelemetry}
+          qualityRejectionCount={qualityRejectionCount}
+          specFreezeFailureCount={specFreezeFailureCount}
           diagnostics={diagnostics}
           runtimeLog={runtimeLog}
-          onTopicChange={setTopic}
-          onAlgorithmChange={handleAlgorithmChange}
-          onDifficultyChange={handleDifficultyChange}
           onModelChange={handleModelChange}
           onLoadModel={loadModel}
-          onGenerateProblem={generateProblem}
         />
 
         <AlgoLensProblemPane
           generateStatus={generateStatus}
           problem={problem}
           canGenerate={canGenerate}
+          algorithmId={algorithmId}
+          difficulty={difficulty}
           selectedAlgorithm={selectedAlgorithm}
           topic={topic}
           targetHintCount={targetHintCount}
           visibleHintCount={visibleHintCount}
           hintStatus={hintStatus}
-          hasReachedHintLimit={hasReachedHintLimit}
+          hasReachedHintLimit={hasUnlockedWalkthrough}
+          hasSolvedProblem={hasSolvedProblem}
           answerStatus={answerStatus}
           hasAnswer={hasAnswer}
           allHints={allHints}
@@ -730,11 +1539,34 @@ export default function AlgoLensDemo() {
           testsError={testsError}
           testCases={testCases}
           solutionCode={solutionCode}
-          onGenerateProblem={generateProblem}
+          generationDiagnostics={generationDiagnostics}
+          generationAttempts={generationAttempts}
+          workflowPhase={workflowPhase}
+          frozenSpec={frozenSpec}
+          validationCategory={validationCategory}
+          validationAttempts={validationAttempts}
+          validationTelemetry={validationTelemetry}
+          qualityRejectionCount={qualityRejectionCount}
+          specFreezeFailureCount={specFreezeFailureCount}
+          validationMessage={validationMessage}
+          workshopChat={workshopChat}
+          workshopInput={workshopInput}
+          workshopStatus={workshopStatus}
+          workshopError={workshopError}
+          workshopSpecDraft={workshopSpecDraft}
+          onWorkshopInputChange={setWorkshopInput}
+          onWorkshopSendMessage={sendWorkshopMessage}
+          onWorkshopSeedDefaults={seedWorkshopDefaults}
+          onWorkshopStartChallenge={startChallengeFromWorkshop}
+          onTopicChange={setTopic}
+          onAlgorithmChange={handleAlgorithmChange}
+          onDifficultyChange={handleDifficultyChange}
+          onReturnToWorkshop={returnToWorkshop}
           onShowNextHint={showNextHint}
           onShowAnswer={showAnswer}
           onRetryTests={retryTests}
           onSolutionCodeChange={setUserSolutionCode}
+          onTestRunComplete={handleTestRunComplete}
         />
       </Grid>
 

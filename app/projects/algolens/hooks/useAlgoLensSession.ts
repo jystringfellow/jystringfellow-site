@@ -1,9 +1,13 @@
 import React from 'react';
 import type { AlgorithmId, Difficulty } from '../algorithms';
+import type { ChallengeSpec } from '../domain/challenge-spec';
+import type { ValidationErrorCategory } from '../domain/challenge-validator';
 import type { ProblemTestCase } from '../domain/types';
+import type { LlmMessage } from '../llm/types';
 import {
   defaultModelId,
   type GeneratedProblem,
+  type ProblemQualityDiagnostics,
 } from '../generator';
 
 export type LoadStatus = 'idle' | 'loading' | 'ready' | 'unsupported' | 'error';
@@ -11,12 +15,33 @@ export type GenerateStatus = 'idle' | 'generating' | 'complete' | 'error';
 export type TestsStatus = 'idle' | 'generating' | 'ready' | 'running' | 'error';
 export type HintStatus = 'idle' | 'generating' | 'error';
 export type AnswerStatus = 'idle' | 'generating' | 'error';
+export type WorkshopStatus = 'idle' | 'generating' | 'error';
+export type WorkflowPhase =
+  | 'workshop'
+  | 'spec-freeze'
+  | 'validating'
+  | 'ide-ready'
+  | 'failed';
 
 export type RuntimeDiagnostics = {
   webGpu: boolean;
   secureContext: boolean;
   crossOriginIsolated: boolean;
   worker: boolean;
+};
+
+export type ValidationTelemetry = Record<ValidationErrorCategory, number>;
+
+const defaultValidationTelemetry: ValidationTelemetry = {
+  SIGNATURE_INVALID: 0,
+  EXECUTION_TIMEOUT: 0,
+  OUTPUT_MISMATCH: 0,
+  RUNTIME_EXCEPTION: 0,
+};
+
+export type GenerationAttemptDiagnostics = {
+  attempt: number;
+  diagnostics: ProblemQualityDiagnostics;
 };
 
 export type AlgoLensSessionState = {
@@ -43,6 +68,22 @@ export type AlgoLensSessionState = {
   allHints: string[];
   visibleHintCount: number;
   answerText: string;
+  hasSolvedProblem: boolean;
+  generationDiagnostics: ProblemQualityDiagnostics | null;
+  generationAttempts: GenerationAttemptDiagnostics[];
+  workshopChat: LlmMessage[];
+  workshopInput: string;
+  workshopStatus: WorkshopStatus;
+  workshopError: string;
+  workshopSpecDraft: ChallengeSpec | null;
+  workflowPhase: WorkflowPhase;
+  frozenSpec: ChallengeSpec | null;
+  validationCategory: ValidationErrorCategory | '';
+  validationMessage: string;
+  validationAttempts: number;
+  validationTelemetry: ValidationTelemetry;
+  qualityRejectionCount: number;
+  specFreezeFailureCount: number;
 };
 
 const defaultDiagnostics: RuntimeDiagnostics = {
@@ -76,6 +117,28 @@ const initialState: AlgoLensSessionState = {
   allHints: [],
   visibleHintCount: 0,
   answerText: '',
+  hasSolvedProblem: false,
+  generationDiagnostics: null,
+  generationAttempts: [],
+  workshopChat: [
+    {
+      role: 'assistant',
+      content:
+        'Tell me your theme and preferred algorithm style, and we can co-design a challenge spec before generating code.',
+    },
+  ],
+  workshopInput: '',
+  workshopStatus: 'idle',
+  workshopError: '',
+  workshopSpecDraft: null,
+  workflowPhase: 'workshop',
+  frozenSpec: null,
+  validationCategory: '',
+  validationMessage: '',
+  validationAttempts: 0,
+  validationTelemetry: defaultValidationTelemetry,
+  qualityRejectionCount: 0,
+  specFreezeFailureCount: 0,
 };
 
 type SessionAction =

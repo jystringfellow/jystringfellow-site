@@ -2,23 +2,18 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
-import {
-  SandpackConsole,
-  SandpackLayout,
-  SandpackProvider,
-  SandpackTests,
-} from '@codesandbox/sandpack-react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
-import type { AlgoLensWorkspaceTestCase } from './AlgoLensWorkspace';
+import type {
+  AlgoLensWorkspaceRunSummary,
+  AlgoLensWorkspaceTestCase,
+} from './AlgoLensWorkspace';
 
 type AlgoLensWorkspaceClientProps = {
   starterCode: string;
@@ -28,6 +23,7 @@ type AlgoLensWorkspaceClientProps = {
   testCases: AlgoLensWorkspaceTestCase[];
   onRetryTests: () => void;
   onSolutionCodeChange: (code: string) => void;
+  onTestRunComplete?: (summary: AlgoLensWorkspaceRunSummary) => void;
 };
 
 type TestSummary = {
@@ -37,15 +33,12 @@ type TestSummary = {
   firstFailure: string;
 };
 
-type SandpackSpecLike = {
-  tests?: Record<
-    string,
-    {
-      status?: 'idle' | 'running' | 'pass' | 'fail';
-      errors?: Array<{ message?: string }>;
-    }
-  >;
-  describes?: Record<string, SandpackSpecLike>;
+type ExecutedTestResult = {
+  description: string;
+  passed: boolean;
+  expected: unknown;
+  actual?: unknown;
+  error?: string;
 };
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
@@ -88,93 +81,51 @@ function inferFunctionName(starterCode: string) {
   return 'solveChallenge';
 }
 
-function buildTestSummary(specMap: Record<string, SandpackSpecLike>) {
-  const summary: TestSummary = {
-    passed: 0,
-    failed: 0,
-    total: 0,
-    firstFailure: '',
-  };
-
-  const visit = (node: SandpackSpecLike) => {
-    Object.values(node.tests ?? {}).forEach((test) => {
-      summary.total += 1;
-
-      if (test.status === 'pass') {
-        summary.passed += 1;
-      } else if (test.status === 'fail') {
-        summary.failed += 1;
-        if (!summary.firstFailure && test.errors && test.errors.length > 0) {
-          summary.firstFailure = test.errors[0]?.message ?? 'Test failed.';
-        }
-      }
-    });
-
-    Object.values(node.describes ?? {}).forEach((describe) => {
-      visit(describe);
-    });
-  };
-
-  Object.values(specMap).forEach((spec) => {
-    visit(spec);
-  });
-
-  return summary;
+function formatValue(value: unknown) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
 }
 
-function buildSandpackFiles(
-  code: string,
-  functionName: string,
-  testCases: AlgoLensWorkspaceTestCase[],
-  runToken: number,
-) {
-  const trimmedFunctionName = functionName.trim();
-  const isFunctionNameValid = isValidIdentifier(trimmedFunctionName);
+function valuesEqual(left: unknown, right: unknown) {
+  if (Object.is(left, right)) {
+    return true;
+  }
 
-  const solutionFile = `${code}\n\nexport default ${
-    isFunctionNameValid
-      ? `(typeof ${trimmedFunctionName} !== 'undefined' ? ${trimmedFunctionName} : undefined)`
-      : 'undefined'
-  };\n`;
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+}
 
-  const generatedTests = testCases
-    .map((testCase, index) => {
-      const description = JSON.stringify(testCase.description || `Test ${index + 1}`);
-      const args = JSON.stringify(testCase.args);
-      const expected = JSON.stringify(testCase.expected);
-      return `it(${description}, () => {
-  const actual = candidate(...${args});
-  expect(actual).toEqual(${expected});
-});`;
-    })
-    .join('\n\n');
+function toErrorMessage(caught: unknown) {
+  return caught instanceof Error ? caught.message : String(caught);
+}
 
-  const testsFileCode = `import { describe, it, expect } from 'vitest';
-import candidate from './solution';
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'then' in value &&
+      typeof (value as { then: unknown }).then === 'function',
+  );
+}
 
-const RUN_TOKEN = ${runToken};
-console.info('Running AlgoLens tests', RUN_TOKEN);
+function resolveCandidateFunction(sourceCode: string, functionName: string) {
+  const candidate = new Function(
+    `${sourceCode}\n;return typeof ${functionName} !== 'undefined' ? ${functionName} : undefined;`,
+  )();
 
-describe('AlgoLens challenge', () => {
-  it('exports a function', () => {
-    expect(typeof candidate).toBe('function');
-  });
+  if (typeof candidate !== 'function') {
+    throw new Error(
+      `Could not find a function named "${functionName}" in solution.ts.`,
+    );
+  }
 
-${generatedTests || "it('has generated test cases', () => { expect(false).toBe(true); });"}
-});
-`;
-
-  return {
-    '/solution.ts': {
-      code: solutionFile,
-      active: true,
-    },
-    '/solution.test.ts': {
-      code: testsFileCode,
-      readOnly: true,
-      hidden: false,
-    },
-  };
+  return candidate as (...args: unknown[]) => unknown;
 }
 
 export function AlgoLensWorkspaceClient({
@@ -185,85 +136,167 @@ export function AlgoLensWorkspaceClient({
   testCases,
   onRetryTests,
   onSolutionCodeChange,
+  onTestRunComplete,
 }: AlgoLensWorkspaceClientProps) {
-  const [activeEditorTab, setActiveEditorTab] = React.useState<'solution' | 'tests'>(
-    'solution',
-  );
   const [draftCode, setDraftCode] = React.useState(starterCode);
-  const [runtimeCode, setRuntimeCode] = React.useState(starterCode);
   const [functionName, setFunctionName] = React.useState(
     initialFunctionName || inferFunctionName(starterCode),
   );
-  const [runToken, setRunToken] = React.useState(1);
   const [hasRunOnce, setHasRunOnce] = React.useState(false);
   const [isRunning, setIsRunning] = React.useState(false);
   const [summary, setSummary] = React.useState<TestSummary | null>(null);
+  const [testResults, setTestResults] = React.useState<ExecutedTestResult[]>([]);
+  const activeRunRef = React.useRef(0);
 
   React.useEffect(() => {
     const inferredFunctionName =
       initialFunctionName || inferFunctionName(starterCode);
     setDraftCode(starterCode);
-    setRuntimeCode(starterCode);
     setFunctionName(inferredFunctionName);
-    setActiveEditorTab('solution');
-    setRunToken(1);
     setHasRunOnce(false);
     setIsRunning(false);
     setSummary(null);
+    setTestResults([]);
+    activeRunRef.current += 1;
   }, [initialFunctionName, starterCode]);
 
   React.useEffect(() => {
     onSolutionCodeChange(draftCode);
   }, [draftCode, onSolutionCodeChange]);
 
-  const sandpackFiles = React.useMemo(
-    () => buildSandpackFiles(runtimeCode, functionName, testCases, runToken),
-    [runtimeCode, functionName, testCases, runToken],
-  );
-
-  const testsFilePreview = React.useMemo(
-    () => sandpackFiles['/solution.test.ts']?.code ?? '',
-    [sandpackFiles],
-  );
-
-  const editorValue = activeEditorTab === 'solution' ? draftCode : testsFilePreview;
-  const editorReadOnly = activeEditorTab === 'tests';
-
   const handleRunTests = () => {
     if (!isValidIdentifier(functionName)) {
-      setSummary({
+      setHasRunOnce(true);
+      const invalidSummary = {
         passed: 0,
         failed: 1,
         total: 1,
         firstFailure: 'Enter a valid JavaScript function name before running tests.',
+      };
+      setSummary(invalidSummary);
+      onTestRunComplete?.({
+        ...invalidSummary,
+        allPassed: false,
       });
+      setTestResults([]);
       return;
     }
 
-    setRuntimeCode(draftCode);
-    setRunToken((value) => value + 1);
+    if (testsStatus !== 'ready' || testCases.length === 0) {
+      return;
+    }
+
+    const runId = activeRunRef.current + 1;
+    activeRunRef.current = runId;
+
     setHasRunOnce(true);
     setIsRunning(true);
     setSummary(null);
+    setTestResults([]);
+
+    void (async () => {
+      try {
+        const candidate = resolveCandidateFunction(draftCode, functionName.trim());
+        const results: ExecutedTestResult[] = [];
+
+        for (let index = 0; index < testCases.length; index += 1) {
+          const testCase = testCases[index];
+          const label = testCase.description || `Test ${index + 1}`;
+
+          try {
+            const output = candidate(...testCase.args);
+            const actual = isPromiseLike(output) ? await output : output;
+            const passed = valuesEqual(actual, testCase.expected);
+
+            results.push({
+              description: label,
+              passed,
+              expected: testCase.expected,
+              actual,
+              error: passed
+                ? undefined
+                : `Expected ${formatValue(testCase.expected)} but received ${formatValue(actual)}.`,
+            });
+          } catch (caught) {
+            results.push({
+              description: label,
+              passed: false,
+              expected: testCase.expected,
+              error: toErrorMessage(caught),
+            });
+          }
+        }
+
+        if (activeRunRef.current !== runId) {
+          return;
+        }
+
+        const passed = results.filter((result) => result.passed).length;
+        const failed = results.length - passed;
+        const firstFailure =
+          results.find((result) => !result.passed)?.error ?? '';
+
+        setTestResults(results);
+        setSummary({
+          passed,
+          failed,
+          total: results.length,
+          firstFailure,
+        });
+        onTestRunComplete?.({
+          passed,
+          failed,
+          total: results.length,
+          firstFailure,
+          allPassed: failed === 0 && results.length > 0,
+        });
+      } catch (caught) {
+        if (activeRunRef.current !== runId) {
+          return;
+        }
+
+        const failedSummary = {
+          passed: 0,
+          failed: 1,
+          total: 1,
+          firstFailure: toErrorMessage(caught),
+        };
+        setSummary(failedSummary);
+        onTestRunComplete?.({
+          ...failedSummary,
+          allPassed: false,
+        });
+        setTestResults([]);
+      } finally {
+        if (activeRunRef.current === runId) {
+          setIsRunning(false);
+        }
+      }
+    })();
   };
 
   const handleResetCode = () => {
     const inferredFunctionName = inferFunctionName(starterCode);
+    activeRunRef.current += 1;
     setDraftCode(starterCode);
-    setRuntimeCode(starterCode);
     setFunctionName(inferredFunctionName);
     setHasRunOnce(false);
     setIsRunning(false);
     setSummary(null);
+    setTestResults([]);
   };
 
-  const testStatusText = isRunning
+  const testStatusText = testsStatus === 'generating'
+    ? 'Preparing tests...'
+    : isRunning
     ? 'Running tests...'
     : summary
       ? `${summary.passed}/${summary.total} tests passed`
       : 'Tests not run yet';
 
-  const testStatusColor = isRunning
+  const testStatusColor = testsStatus === 'error'
+    ? 'warning'
+    : isRunning
     ? 'default'
     : summary && summary.failed === 0 && summary.total > 0
       ? 'success'
@@ -297,26 +330,31 @@ export function AlgoLensWorkspaceClient({
             minHeight: { xs: 360, lg: 620 },
           }}
         >
-          <Tabs
-            value={activeEditorTab}
-            onChange={(_, value: 'solution' | 'tests') => setActiveEditorTab(value)}
-            variant="fullWidth"
-            sx={{ borderBottom: '1px solid', borderColor: 'divider' }}
+          <Box
+            sx={{
+              borderBottom: '1px solid',
+              borderColor: 'divider',
+              px: 1.5,
+              py: 1,
+              bgcolor: (theme) =>
+                theme.palette.mode === 'dark'
+                  ? 'rgba(255, 255, 255, 0.04)'
+                  : 'rgba(0, 0, 0, 0.03)',
+            }}
           >
-            <Tab value="solution" label="solution.ts" />
-            <Tab value="tests" label="solution.test.ts" />
-          </Tabs>
+            <Typography variant="caption" sx={{ fontWeight: 700 }}>
+              solution.ts
+            </Typography>
+          </Box>
 
           <MonacoEditor
             height="580px"
             defaultLanguage="typescript"
             language="typescript"
             theme="vs-dark"
-            value={editorValue}
+            value={draftCode}
             onChange={(nextValue) => {
-              if (activeEditorTab === 'solution') {
-                setDraftCode(nextValue ?? '');
-              }
+              setDraftCode(nextValue ?? '');
             }}
             options={{
               minimap: { enabled: false },
@@ -325,7 +363,6 @@ export function AlgoLensWorkspaceClient({
               scrollBeyondLastLine: false,
               wordWrap: 'on',
               automaticLayout: true,
-              readOnly: editorReadOnly,
             }}
           />
         </Paper>
@@ -334,7 +371,11 @@ export function AlgoLensWorkspaceClient({
           <Button
             variant="contained"
             onClick={handleRunTests}
-            disabled={testsStatus === 'generating' || testCases.length === 0}
+            disabled={
+              testsStatus !== 'ready' ||
+              testCases.length === 0 ||
+              isRunning
+            }
           >
             {isRunning ? 'Running tests...' : 'Run tests'}
           </Button>
@@ -387,53 +428,60 @@ export function AlgoLensWorkspaceClient({
               <Box sx={{ p: 2 }}>
                 {testsStatus !== 'error' && (
                   <Typography variant="body2" color="text.secondary">
-                    Press Run tests to execute your code inside Sandpack.
+                    Press Run tests to execute your code in the browser runner.
                   </Typography>
                 )}
               </Box>
             ) : (
-              <SandpackProvider
-                key={`algolens-sandpack-${runToken}`}
-                template="test-ts"
-                files={sandpackFiles}
-                options={{
-                  autorun: true,
-                  autoReload: false,
-                  recompileMode: 'delayed',
-                  recompileDelay: 400,
-                  activeFile: '/solution.ts',
-                  visibleFiles: ['/solution.ts', '/solution.test.ts'],
-                }}
-              >
-                <SandpackLayout>
-                  <Box sx={{ p: 1.25 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      Test output
-                    </Typography>
-                    <SandpackTests
-                      verbose
-                      watchMode={false}
-                      showWatchButton={false}
-                      onComplete={(specs) => {
-                        setSummary(buildTestSummary(specs));
-                        setIsRunning(false);
-                      }}
-                    />
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ mt: 1, display: 'block' }}
+              <Stack spacing={1} sx={{ p: 1.5 }}>
+                {testResults.length > 0 ? (
+                  testResults.map((result, index) => (
+                    <Paper
+                      key={`${result.description}-${index}`}
+                      variant="outlined"
+                      sx={{ p: 1.1, borderRadius: 1.5 }}
                     >
-                      Console
-                    </Typography>
-                    <SandpackConsole
-                      showHeader={false}
-                      showResetConsoleButton
-                      maxMessageCount={120}
-                    />
-                  </Box>
-                </SandpackLayout>
-              </SandpackProvider>
+                      <Stack
+                        direction={{ xs: 'column', sm: 'row' }}
+                        spacing={1}
+                        justifyContent="space-between"
+                        alignItems={{ xs: 'flex-start', sm: 'center' }}
+                      >
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {result.description}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={result.passed ? 'PASS' : 'FAIL'}
+                          color={result.passed ? 'success' : 'warning'}
+                        />
+                      </Stack>
+                      <Typography
+                        variant="caption"
+                        color={result.passed ? 'text.secondary' : 'warning.main'}
+                        sx={{ display: 'block', mt: 0.75 }}
+                      >
+                        expected={formatValue(result.expected)}
+                      </Typography>
+                      {!result.passed && (
+                        <Typography
+                          variant="caption"
+                          color="warning.main"
+                          sx={{ display: 'block', mt: 0.35 }}
+                        >
+                          {result.error || `actual=${formatValue(result.actual)}`}
+                        </Typography>
+                      )}
+                    </Paper>
+                  ))
+                ) : (
+                  <Typography variant="body2" color="text.secondary">
+                    {isRunning
+                      ? 'Running tests...'
+                      : 'No test results yet. Click Run tests to execute all generated cases.'}
+                  </Typography>
+                )}
+              </Stack>
             )}
           </Paper>
         </Stack>
