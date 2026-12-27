@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { splitTopLevelCommaSeparated, looksLowSignalTestSet } from '../app/projects/algolens/domain/test-generation.ts';
 import { validateChallengeSpec, checkStaticContradictions } from '../app/projects/algolens/domain/challenge-validator.ts';
+import { parseWorkshopSpec } from '../app/projects/algolens/domain/challenge-spec.ts';
 import type { ChallengeSpec } from '../app/projects/algolens/domain/challenge-spec.ts';
 import type { ProblemTestCase } from '../app/projects/algolens/domain/types.ts';
 
@@ -159,4 +160,111 @@ test('validateChallengeSpec - success case', () => {
 
   const validation = validateChallengeSpec(spec, solutionCode);
   assert.equal(validation.success, true);
+});
+
+test('validateChallengeSpec - arrow function support', () => {
+  const spec: ChallengeSpec = {
+    version: '2026.1',
+    title: 'Sum algorithm',
+    problemStatement: 'Sum two numbers passed in an array as a single input.',
+    algorithmPattern: 'math',
+    difficulty: 'beginner',
+    inputContract: {
+      type: 'array',
+      shapeDescription: 'array of integers',
+    },
+    examples: [
+      { input: [1, 2], output: 3 },
+    ],
+    constraints: [],
+    edgeCases: [],
+  };
+
+  const solutionCode = `
+    const solveChallenge = (input) => {
+      return input[0] + input[1];
+    };
+  `;
+
+  const validation = validateChallengeSpec(spec, solutionCode);
+  assert.equal(validation.success, true);
+});
+
+test('parseWorkshopSpec - handles loose JSON, snake_case properties, and alternate keys', () => {
+  const rawResponse = `
+    Here is the draft spec:
+    \`\`\`json
+    {
+      "challenge_title": "My Fancy Challenge",
+      "problem_statement": "Reverse the input string",
+      "algorithm_pattern": "two-pointers",
+      "difficulty": "easy",
+      "input_contract": {
+        "inputType": "string",
+        "shape_description": "A single string"
+      },
+      "examples": [
+        { "input": "hello", "expected": "olleh" },
+      ], // trailing comma and comment in JSON!
+      "constraints": [
+        "String length between 0 and 100"
+      ],
+      "edge_cases": [
+        "Empty string"
+      ]
+    }
+    \`\`\`
+  `;
+
+  const parsed = parseWorkshopSpec(rawResponse, 'sliding-window', 'beginner');
+  assert.ok(parsed);
+  assert.equal(parsed.title, 'My Fancy Challenge');
+  assert.equal(parsed.problemStatement, 'Reverse the input string');
+  assert.equal(parsed.algorithmPattern, 'two-pointers');
+  assert.equal(parsed.difficulty, 'beginner'); // 'easy' normalized to 'beginner'
+  assert.equal(parsed.inputContract.type, 'string');
+  assert.equal(parsed.inputContract.shapeDescription, 'A single string');
+  assert.equal(parsed.examples.length, 1);
+  assert.equal(parsed.examples[0].input, 'hello');
+  assert.equal(parsed.examples[0].output, 'olleh');
+  assert.deepEqual(parsed.constraints, ['String length between 0 and 100']);
+  assert.deepEqual(parsed.edgeCases, ['Empty string']);
+});
+
+test('parseWorkshopSpec - falls back to robust markdown parsing when JSON is missing', () => {
+  const rawMarkdown = `
+    # Music Coding Challenge
+
+    **Theme:** Music
+    **Algorithm Pattern:** Sliding Window
+    **Difficulty:** Intermediate
+
+    **Problem Statement:**
+    Find the maximum duration of a song subarray that can be played in a continuous stream of beat tracks.
+
+    **Examples:**
+    * **Valid Input:** [1, 2, 3, 4, 5], **Output:** 6
+    * **Valid Input:** [10, 20, 30], **Output:** 30
+
+    **Constraints:**
+    * Track size plays sequentially.
+    * Limit exceeds 1.
+
+    **Edge Cases:**
+    * Minimal arrays.
+  `;
+
+  const parsed = parseWorkshopSpec(rawMarkdown, 'sliding-window', 'intermediate');
+  assert.ok(parsed);
+  assert.equal(parsed.title, 'Music Coding Challenge');
+  assert.equal(parsed.problemStatement, 'Find the maximum duration of a song subarray that can be played in a continuous stream of beat tracks.');
+  assert.equal(parsed.algorithmPattern, 'sliding-window');
+  assert.equal(parsed.difficulty, 'intermediate');
+  // Notice that sliding-window + array inputs must get restructured to object!
+  assert.equal(parsed.inputContract.type, 'object');
+  assert.equal(parsed.examples.length, 2);
+  assert.deepEqual(parsed.examples[0].input, { array: [1, 2, 3, 4, 5], target: 6 });
+  assert.deepEqual(parsed.examples[1].input, { array: [10, 20, 30], target: 30 });
+  assert.deepEqual(parsed.constraints, ['Track size plays sequentially.', 'Limit exceeds 1.']);
+  assert.deepEqual(parsed.edgeCases, ['Minimal arrays.']);
 });

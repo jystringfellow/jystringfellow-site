@@ -363,6 +363,35 @@ if (engineRef.current) {
           <strong>Quick Validation and Logical Contradiction Guard:</strong> Before starting spec compilation or sending raw schemas to LLMs, validate example lists instantly using standard syntax passes in <span class="file-path">challenge-validator.ts</span>. Stop early if two identical input literals correspond to mismatching output targets.
         </li>
       </ul>
+
+      <h3>4. Decoupled Pipeling Sequencing for Ultra-Lightweight (1B-3B) Models</h3>
+      <p>
+        Currently, a single massive prompt tasks the local on-device model with generating a themed story, structured JSON signatures, logical examples, coding constraints, <code>starterCode</code>, and <code>referenceSolution</code> concurrently. For 1B-3B local scale parameters, this causes cognitive overload, trailing markup, validation crashes, or token budget termination. 
+      </p>
+      <p>
+        To neutralize this, we propose refactoring the generator loop into a <strong>4-Stage Micro-Pipeline</strong> where each step remains highly targeted, completely stateless, and incredibly lightweight (under 300 tokens output each):
+      </p>
+      
+      <div style="background: rgba(255, 255, 255, 0.02); border: 1px dashed var(--border-color); padding: 1.25rem; border-radius: 8px; margin-bottom: 1.5rem;">
+        <ol style="margin-bottom: 0;">
+          <li>
+            <strong>Stage A: Narrative Selection & Problem Prose (Plain Text)</strong>
+            <br/><span style="font-size: 0.85rem; color: var(--text-muted);">Prompt the LLM to output ONLY a markdown text statement containing a themed Title, Problem Statement, and Edge Cases based on the chosen pattern. No JSON. No code.</span>
+          </li>
+          <li style="margin-top: 0.75rem;">
+            <strong>Stage B: Input Contract & Structural Shape (Ultra-Tiny JSON)</strong>
+            <br/><span style="font-size: 0.85rem; color: var(--text-muted);">Pass the generated story text to the next prompt, instructing the model to synthesize ONLY the keys and shape description of the inputs list (e.g. <code>{ "playlist": "Array&lt;number&gt;", "maxDuration": "number" }</code>). This isolates type parsing.</span>
+          </li>
+          <li style="margin-top: 0.75rem;">
+            <strong>Stage C: Tiny Deterministic Examples Synthesis (Brief JSON Array)</strong>
+            <br/><span style="font-size: 0.85rem; color: var(--text-muted);">Instruct the LLM to write ONLY 2 physical examples aligning with the generated shape description, under a strict rule that arrays must contain at most 4 items. Removes Llama's tendency to repeat huge mock elements.</span>
+          </li>
+          <li style="margin-top: 0.75rem;">
+            <strong>Stage D: Execution Code Construction (Strict JS Strings)</strong>
+            <br/><span style="font-size: 0.85rem; color: var(--text-muted);">Finally, supply the results of Stages A, B, and C as frozen inputs to write the code. The model focuses solely on implementing <code>solveChallenge(input)</code> to fulfill the tiny spec, preventing compilation failures or timeouts.</span>
+          </li>
+        </ol>
+      </div>
     </div>
 
     <!-- Section 4: Testing & Verification Strategy -->
@@ -412,6 +441,18 @@ if (engineRef.current) {
             <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Low</span>
           </label>
           <span class="checklist-desc">Add a quick static checker in <code>challenge-validator.ts</code> that stops modeling loops early if specified example structures contain duplicate input values pointing to conflicting output results.</span>
+        </div>
+      </div>
+
+      <div class="checklist-item">
+        <input type="checkbox" id="step-decoupled-pipeline">
+        <div class="checklist-content">
+          <label class="checklist-label" for="step-decoupled-pipeline">
+            4-Stage Sequential Micro-Pipeline Generation
+            <span class="badge badge-green" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.5rem;">Priority: High</span>
+            <span class="badge badge-purple" style="font-size: 0.65rem; padding: 0.1rem 0.5rem; margin-left: 0.25rem;">Effort: Medium</span>
+          </label>
+          <span class="checklist-desc">Decompose the heavy monolithic prompt into 4 tiny, sequential steps (Story -> Contract -> Examples -> Code) to dramatically decrease token outputs and ensure flawless execution with 1B-3B scale models.</span>
         </div>
       </div>
 

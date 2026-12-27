@@ -70,8 +70,8 @@ const targetHintCount = 5;
 const minimumTestCount = 4;
 const maxGenerationAttempts = 4;
 const maxValidationAttempts = 3;
-const workshopMaxTokens = 900;
-const implementationMaxTokens = 1400;
+const workshopMaxTokens = 2000;
+const implementationMaxTokens = 2000;
 
 type ImplementationPayload = {
   starterCode: string;
@@ -83,12 +83,29 @@ function containsStandaloneEllipsis(source: string) {
 }
 
 function hasValidSolveChallengeFunction(source: string) {
-  const signatureMatch = source.match(/function\s+solveChallenge\s*\(([^)]*)\)/);
-  if (!signatureMatch?.[1]) {
+  const cleanedSource = source.replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, '$1');
+
+  let parametersText: string | null = null;
+  const standardMatch = cleanedSource.match(/function\s+solveChallenge\s*\(([^)]*)\)/);
+  const arrowMatch = cleanedSource.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>/);
+  const implicitArrowMatch = cleanedSource.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?([A-Za-z_$][\w$]*)\s*=>/);
+  const functionExpressionMatch = cleanedSource.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?function\s*\(([^)]*)\)/);
+
+  if (standardMatch) {
+    parametersText = standardMatch[1];
+  } else if (arrowMatch) {
+    parametersText = arrowMatch[1];
+  } else if (implicitArrowMatch) {
+    parametersText = implicitArrowMatch[1];
+  } else if (functionExpressionMatch) {
+    parametersText = functionExpressionMatch[1];
+  }
+
+  if (parametersText === null) {
     return false;
   }
 
-  const parameterCount = signatureMatch[1]
+  const parameterCount = parametersText
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean).length;
@@ -112,11 +129,23 @@ function parseImplementationPayload(raw: string): ImplementationPayload | null {
     return null;
   }
 
+  const block = raw.slice(firstBrace, lastBrace + 1);
+
   try {
-    const parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as {
-      starterCode?: unknown;
-      referenceSolution?: unknown;
-    };
+    let parsed: any;
+    try {
+      parsed = JSON.parse(block);
+    } catch {
+      try {
+        parsed = new Function(`return (${block});`)();
+      } catch {
+        return null;
+      }
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
 
     const starterCode =
       typeof parsed.starterCode === 'string' ? parsed.starterCode.trim() : '';
@@ -595,16 +624,13 @@ export default function AlgoLensDemo() {
     }
 
     const defaultTopic = trimmedTopic;
-    const seedPrompt = `Create a sane default workshop spec for this challenge.
-Theme/topic: ${defaultTopic}
-Algorithm pattern: ${selectedAlgorithm.id}
-Difficulty: ${difficulty}
-
-Requirements:
-- Keep the challenge deterministic and practical.
-- Use solveChallenge(input) with exactly one parameter.
-- Provide at least 2 examples with valid JSON literals.
-- Return the markdown JSON spec block when ready.`;
+    const seedPrompt = `Act as an expert technical curriculum designer and generate a creative default coding challenge spec.
+Instructions:
+- Deeply weave our chosen theme/topic ("${defaultTopic}") into the challenge title, scenario, description, and examples.
+- Use the algorithm pattern "${selectedAlgorithm.id}" with "${difficulty}" difficulty.
+- Requirement: solveChallenge(input) accepts EXACTLY ONE parameter. If the algorithm needs multiple values (like an array and a constraint limit, a target sum, a count k, or a threshold, etc.), pack them inside a single input object (e.g., input: { playlist: [180, 240, 150], maxDuration: 400 }) instead of a bare array. Never reference undefined free variables in the challenge rules.
+- Keep examples extremely small, lightweight, and concise. Any array in input or output must contain NO MORE than 3 to 6 primitive elements, and never repeat elements or keys endlessly (to avoid token truncation).
+- Output EXACTLY ONE JSON block wrapped in \`\`\`json ... \`\`\` with the custom challenge details. Avoid markdown texts other than the JSON block so the small local LLM doesn't fail parsing.`;
 
     const nextHistory: LlmMessage[] = [
       ...workshopChat,

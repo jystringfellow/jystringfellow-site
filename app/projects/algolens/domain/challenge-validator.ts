@@ -80,9 +80,25 @@ function deepEqual(left: unknown, right: unknown): boolean {
 }
 
 function resolveSolveChallenge(referenceSolution: string) {
-  const signatureRegex = /function\s+solveChallenge\s*\(([^)]*)\)/;
-  const signatureMatch = referenceSolution.match(signatureRegex);
-  if (!signatureMatch?.[1]) {
+  const cleanedSolution = referenceSolution.replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, '$1');
+
+  let parametersText: string | null = null;
+  const standardMatch = cleanedSolution.match(/function\s+solveChallenge\s*\(([^)]*)\)/);
+  const arrowMatch = cleanedSolution.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?\(([^)]*)\)\s*=>/);
+  const implicitArrowMatch = cleanedSolution.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?([A-Za-z_$][\w$]*)\s*=>/);
+  const functionExpressionMatch = cleanedSolution.match(/(?:const|let|var)\s+solveChallenge\s*=\s*(?:async\s*)?function\s*\(([^)]*)\)/);
+
+  if (standardMatch) {
+    parametersText = standardMatch[1];
+  } else if (arrowMatch) {
+    parametersText = arrowMatch[1];
+  } else if (implicitArrowMatch) {
+    parametersText = implicitArrowMatch[1];
+  } else if (functionExpressionMatch) {
+    parametersText = functionExpressionMatch[1];
+  }
+
+  if (parametersText === null) {
     return {
       error: 'Reference solution must implement function solveChallenge(input).',
       category: 'SIGNATURE_INVALID' as const,
@@ -90,7 +106,7 @@ function resolveSolveChallenge(referenceSolution: string) {
     };
   }
 
-  const parameterCount = signatureMatch[1]
+  const parameterCount = parametersText
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean).length;
