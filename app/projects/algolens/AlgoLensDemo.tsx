@@ -62,6 +62,8 @@ import {
 import type { LlmMessage } from './llm/types';
 import type { WebLLMEngine } from './llm/types';
 import { useAlgoLensSession } from './hooks/useAlgoLensSession';
+import { useWebLlmWorker } from './hooks/useWebLlmWorker';
+import { useAlgoLensTestGeneration } from './hooks/useAlgoLensTestGeneration';
 
 const generationMaxTokens = 1800;
 const targetHintCount = 5;
@@ -281,8 +283,6 @@ function waitForPaint() {
 }
 
 export default function AlgoLensDemo() {
-  const engineRef = React.useRef<WebLLMEngine | null>(null);
-  const workerRef = React.useRef<Worker | null>(null);
   const {
     state,
     setValue,
@@ -392,7 +392,7 @@ export default function AlgoLensDemo() {
         };
       });
     },
-    [updateValue, validationTelemetry],
+    [updateValue],
   );
   const setTestGenerationAttempt = (
     value: number | ((previous: number) => number),
@@ -422,6 +422,22 @@ export default function AlgoLensDemo() {
     });
   }, [setValue]);
 
+  const { engineRef, workerRef, loadModel, unloadModel } = useWebLlmWorker(
+    modelId,
+    state,
+    patchValues,
+    appendLog,
+    refreshDiagnostics,
+  );
+
+  useAlgoLensTestGeneration(
+    problem,
+    engineRef,
+    testGenerationAttempt,
+    patchValues,
+    appendLog,
+  );
+
   React.useEffect(() => {
     refreshDiagnostics();
 
@@ -445,206 +461,8 @@ export default function AlgoLensDemo() {
         'unhandledrejection',
         handleUnhandledRejection
       );
-      if (engineRef.current) {
-        engineRef.current.unload().catch((e) => {
-          console.warn('Soft GPU unload exception on unmount:', e);
-        });
-        engineRef.current = null;
-      }
-      workerRef.current?.terminate();
-      workerRef.current = null;
     };
   }, [appendLog, refreshDiagnostics]);
-
-  React.useEffect(() => {
-    if (!problem) {
-      patchValues({
-        solutionCode: '',
-        userSolutionCode: '',
-        testCases: [],
-        testsError: '',
-        testsStatus: 'idle',
-        hintStatus: 'idle',
-        answerStatus: 'idle',
-        answerText: '',
-        allHints: [],
-        visibleHintCount: 0,
-        hasSolvedProblem: false,
-      });
-      return;
-    }
-
-    const inferredTests = inferTestsFromExamples(problem.examples);
-    patchValues({
-      solutionCode: problem.starterCode,
-      userSolutionCode: problem.starterCode,
-      hintStatus: 'idle',
-      answerStatus: 'idle',
-      answerText: '',
-      allHints: [],
-      visibleHintCount: 0,
-      testsError: '',
-      testCases: inferredTests,
-      testsStatus: 'generating',
-    });
-
-    let cancelled = false;
-
-    const generateTestCases = async () => {
-      if (!engineRef.current) {
-        return;
-      }
-
-      try {
-        appendLog('Generating runnable tests for the in-browser IDE.');
-        const referenceSolution = sanitizeRunnableCode(problem.solutionCode);
-
-        const requestGeneratedTests = async (
-          existingTests: ProblemTestCase[],
-          retryNote = ''
-        ) => {
-          const text = await requestCompletionText(engineRef.current!, {
-            messages: buildTestGenerationMessages({
-              problem,
-              referenceSolution,
-              existingTests,
-              minimumTestCount,
-              retryNote,
-            }),
-            temperature: 0.2,
-            maxTokens: 620,
-          });
-          return parseFlexibleTestsPayload(text);
-        };
-
-        let candidateTests = mergeAndNormalizeTests(
-          inferredTests,
-          [],
-          minimumTestCount,
-        );
-
-        if (
-          candidateTests.length < minimumTestCount ||
-          looksLowSignalTestSet(candidateTests)
-        ) {
-          const referenceTests = buildTestsFromReferenceSolution(
-            referenceSolution,
-            minimumTestCount + 2,
-            candidateTests.length > 0 ? candidateTests : inferredTests,
-          );
-          candidateTests = mergeAndNormalizeTests(
-            candidateTests,
-            referenceTests,
-            minimumTestCount,
-          );
-        }
-
-        if (
-          candidateTests.length < minimumTestCount ||
-          looksLowSignalTestSet(candidateTests)
-        ) {
-          const generatedTests = await requestGeneratedTests(
-            candidateTests,
-            'Keep tests strictly aligned with EXAMPLES and use one input argument per case.',
-          );
-          candidateTests = mergeAndNormalizeTests(
-            candidateTests,
-            generatedTests,
-            minimumTestCount,
-          );
-        }
-
-        if (
-          candidateTests.length < minimumTestCount ||
-          looksLowSignalTestSet(candidateTests)
-        ) {
-          const repairedTests = await requestGeneratedTests(
-            candidateTests,
-            'Previous attempt produced weak tests. Return stronger edge cases with diverse expected outputs and valid args arrays.'
-          );
-          candidateTests = mergeAndNormalizeTests(
-            candidateTests,
-            repairedTests,
-            minimumTestCount,
-          );
-        }
-
-        if (
-          candidateTests.length < minimumTestCount ||
-          looksLowSignalTestSet(candidateTests)
-        ) {
-          const finalReferenceTests = buildTestsFromReferenceSolution(
-            referenceSolution,
-            minimumTestCount + 4,
-            candidateTests.length > 0 ? candidateTests : inferredTests,
-          );
-          candidateTests = mergeAndNormalizeTests(
-            candidateTests,
-            finalReferenceTests,
-            minimumTestCount,
-          );
-        }
-
-        if (cancelled) {
-          return;
-        }
-
-        if (
-          candidateTests.length >= minimumTestCount &&
-          !looksLowSignalTestSet(candidateTests)
-        ) {
-          patchValues({
-            testCases: candidateTests,
-            testsStatus: 'ready',
-          });
-          appendLog(`Prepared ${candidateTests.length} runnable tests.`);
-          return;
-        }
-
-        patchValues({
-          testsStatus: 'error',
-          testsError: 'Could not prepare enough tests for this problem.',
-          error: 'Could not prepare enough tests for this problem.',
-        });
-      } catch (caught) {
-        if (cancelled) {
-          return;
-        }
-        const message =
-          caught instanceof Error
-            ? caught.message
-            : 'Could not generate runnable tests.';
-        appendLog(`Test generation failed: ${message}`);
-        const fallbackTests = mergeAndNormalizeTests(
-          inferredTests,
-          [],
-          minimumTestCount,
-        );
-        if (
-          fallbackTests.length >= minimumTestCount &&
-          !looksLowSignalTestSet(fallbackTests)
-        ) {
-          patchValues({
-            testCases: fallbackTests,
-            testsStatus: 'ready',
-          });
-          appendLog(`Using ${fallbackTests.length} fallback tests.`);
-          return;
-        }
-
-        patchValues({
-          testsStatus: 'error',
-          testsError: message,
-        });
-      }
-    };
-
-    void generateTestCases();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [appendLog, patchValues, problem, testGenerationAttempt]);
 
   const handleAlgorithmChange = (event: SelectChangeEvent) => {
     setAlgorithmId(event.target.value as AlgorithmId);
@@ -655,14 +473,7 @@ export default function AlgoLensDemo() {
   };
 
   const handleModelChange = (event: SelectChangeEvent) => {
-    if (engineRef.current) {
-      engineRef.current.unload().catch((e) => {
-        console.warn('Soft GPU unload exception on model change:', e);
-      });
-      engineRef.current = null;
-    }
-    workerRef.current?.terminate();
-    workerRef.current = null;
+    unloadModel();
     patchValues({
       modelId: event.target.value,
       loadStatus: 'idle',
@@ -691,127 +502,6 @@ export default function AlgoLensDemo() {
       workshopError: '',
       workshopSpecDraft: null,
     });
-  };
-
-  const loadModel = async () => {
-    setError('');
-    setProblem(null);
-    refreshDiagnostics();
-    appendLog(`Load requested for ${modelId}.`);
-
-    if (engineRef.current) {
-      try {
-        appendLog('Unloading previous WebLLM engine model/GPU state...');
-        await engineRef.current.unload();
-      } catch (e) {
-        console.warn('Soft GPU unload exception during reload:', e);
-      }
-      engineRef.current = null;
-    }
-
-    if (typeof Worker === 'undefined') {
-      const message =
-        'This browser does not support Web Workers, so WebLLM cannot start.';
-      setLoadStatus('unsupported');
-      setError(message);
-      setProgressText(message);
-      appendLog('Stopped: Worker support is unavailable.');
-      return;
-    }
-
-    if (!window.isSecureContext) {
-      const message =
-        'WebLLM requires a secure context (HTTPS or localhost). Open this page on localhost or HTTPS and try again.';
-      setLoadStatus('unsupported');
-      setError(message);
-      setProgressText(message);
-      appendLog('Stopped: Page is not running in a secure context.');
-      return;
-    }
-
-    if (!window.crossOriginIsolated) {
-      const message =
-        'WebLLM requires cross-origin isolation. Add Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp headers for this page and static assets.';
-      setLoadStatus('unsupported');
-      setError(message);
-      setProgressText(message);
-      appendLog('Stopped: Page is not cross-origin isolated.');
-      return;
-    }
-
-    if (!supportsBrowserLLM()) {
-      const message =
-        'This browser does not expose WebGPU, which WebLLM needs for local inference.';
-      setLoadStatus('unsupported');
-      setError(message);
-      setProgressText(message);
-      appendLog('Stopped: WebGPU is not available in this browser.');
-      return;
-    }
-
-    try {
-      setLoadStatus('loading');
-      setProgressText('Starting WebLLM in this browser...');
-      setProgressValue(2);
-      appendLog('UI state updated; starting worker setup.');
-
-      await waitForPaint();
-
-      setProgressText('Starting WebLLM worker...');
-      setProgressValue(6);
-
-      const { CreateWebWorkerMLCEngine } = await import('@mlc-ai/web-llm');
-
-      workerRef.current?.terminate();
-      const worker = new Worker(
-        new URL('./webllm.worker.ts', import.meta.url),
-        {
-          type: 'module',
-        }
-      );
-      worker.addEventListener('error', (event) => {
-        appendLog(`Worker error: ${event.message}`);
-      });
-      worker.addEventListener('messageerror', () => {
-        appendLog(
-          'Worker message error: browser could not deserialize a worker message.'
-        );
-      });
-      workerRef.current = worker;
-      appendLog('Worker created.');
-
-      setProgressText(
-        'Connecting the worker to WebGPU and preparing model cache...'
-      );
-      setProgressValue(10);
-
-      const engine = await CreateWebWorkerMLCEngine(worker, modelId, {
-        initProgressCallback: (report) => {
-          setProgressText(report.text);
-          setProgressValue(Math.max(10, Math.round(report.progress * 100)));
-          if (report.text) {
-            appendLog(report.text);
-          }
-        },
-      });
-
-      engineRef.current = engine as WebLLMEngine;
-      setLoadStatus('ready');
-      setProgressText('Local model ready. Generation now runs on this device.');
-      setProgressValue(100);
-      appendLog('Model ready.');
-    } catch (caught) {
-      const message =
-        caught instanceof Error
-          ? caught.message
-          : 'WebLLM failed to load the selected model.';
-      setLoadStatus('error');
-      setError(message);
-      setProgressText(
-        'Model load failed. Try a smaller model or a WebGPU-capable browser.'
-      );
-      appendLog(`Load failed: ${message}`);
-    }
   };
 
   const sendWorkshopMessage = async () => {
