@@ -124,7 +124,8 @@ export function buildGenerationMessages({
   difficulty,
   retryNote = '',
 }: GenerationRequest) {
-  const cleanTopic = topic.trim() || 'music';
+  const cleanTopic =
+    topic.trim() || 'not specified (choose an engaging everyday theme)';
 
   return [
     {
@@ -428,7 +429,7 @@ function buildFallbackProblemStatement(context?: ParseGeneratedProblemContext) {
     return 'Design and implement a function that solves the generated algorithm challenge on the provided input.';
   }
 
-  const topic = context.topic.trim() || 'music';
+  const topic = context.topic.trim() || 'an everyday scenario';
   return `Given ${topic}-themed input data, implement solveChallenge(input) using ${context.algorithm.label} to compute the requested result for ${context.difficulty}-level practice.`;
 }
 

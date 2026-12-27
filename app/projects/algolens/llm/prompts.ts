@@ -110,7 +110,7 @@ ${spec.edgeCases.map((edgeCase) => `- ${edgeCase}`).join('\n')}
 Return exactly one JSON object with this shape:
 {
   "starterCode": "function solveChallenge(input) {\\n  // TODO\\n  return null;\\n}",
-  "referenceSolution": "function solveChallenge(input) { ... }"
+  "referenceSolution": "function solveChallenge(input) {\\n  // implement\\n  return null;\\n}"
 }
 
 Rules:
@@ -119,6 +119,7 @@ Rules:
 - referenceSolution must satisfy all SPEC_EXAMPLES exactly.
 - starterCode must be incomplete and must not already solve the challenge.
 - Return valid runnable JavaScript source strings.
+- Never use placeholder tokens like "..." as code.
 ${retryNote}`,
     },
   ];

@@ -166,6 +166,8 @@ export function AlgoLensProblemPane({
   const patternRationale =
     problem?.canonicalMapping.find((item: string) => item.trim().length > 0) ??
     selectedAlgorithm.canonicalConcept;
+  const hasWorkshopStarted = workshopChat.length > 0 || Boolean(workshopSpecDraft);
+  const isTopicMissing = topic.trim().length === 0;
 
   const workflowLabels: Record<WorkflowPhase, string> = {
     workshop: 'Workshop',
@@ -232,7 +234,7 @@ export function AlgoLensProblemPane({
           <Card variant="outlined">
             <CardContent>
               <Grid container spacing={2}>
-                <Grid item xs={12} md={7}>
+                <Grid item xs={12} md={hasWorkshopStarted ? 7 : 12}>
                   <Stack spacing={1.5}>
                     <Typography variant="h6" component="h3">
                       Challenge workshop
@@ -251,7 +253,13 @@ export function AlgoLensProblemPane({
                           label="Theme or topic"
                           value={topic}
                           onChange={(event) => onTopicChange(event.target.value)}
-                          placeholder="music, soccer, logistics, games"
+                          placeholder="e.g., music, sports, food, etc."
+                          error={!hasWorkshopStarted && isTopicMissing && Boolean(workshopError)}
+                          helperText={
+                            !hasWorkshopStarted && isTopicMissing
+                              ? 'Theme/topic is required before Get Started.'
+                              : ' '
+                          }
                           fullWidth
                           size="small"
                         />
@@ -299,76 +307,87 @@ export function AlgoLensProblemPane({
                           variant="outlined"
                           size="small"
                           onClick={onWorkshopSeedDefaults}
-                          disabled={!canGenerate || workshopStatus === 'generating'}
+                          disabled={
+                            workshopStatus === 'generating' ||
+                            isTopicMissing
+                          }
                           sx={{ alignSelf: 'flex-start' }}
                         >
-                          Generate sane defaults
+                          {workshopStatus === 'generating' ? 'Getting started...' : 'Get Started'}
                         </Button>
                       </Stack>
                     </Paper>
 
-                    <Paper
-                      variant="outlined"
-                      sx={{
-                        p: 1.25,
-                        maxHeight: 320,
-                        minHeight: 220,
-                        overflowY: 'auto',
-                        borderRadius: 2,
-                      }}
-                    >
-                      <Stack spacing={1}>
-                        {workshopChat.length === 0 && (
-                          <Typography variant="caption" color="text.secondary">
-                            Start by describing a theme and desired problem style.
-                          </Typography>
-                        )}
-                        {workshopChat.map((message, index) => (
-                          <Paper
-                            key={`workshop-message-${index}`}
-                            variant="outlined"
-                            sx={{
-                              p: 1,
-                              borderRadius: 1.5,
-                              bgcolor:
-                                message.role === 'assistant'
-                                  ? 'transparent'
-                                  : (theme) =>
-                                      theme.palette.mode === 'dark'
-                                        ? 'rgba(87, 243, 51, 0.08)'
-                                        : 'rgba(76, 195, 35, 0.08)',
-                            }}
-                          >
-                            <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
-                              {message.role === 'assistant' ? 'Assistant' : 'You'}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                              {message.content}
-                            </Typography>
-                          </Paper>
-                        ))}
-                      </Stack>
-                    </Paper>
+                    {hasWorkshopStarted ? (
+                      <>
+                        <Paper
+                          variant="outlined"
+                          sx={{
+                            p: 1.25,
+                            maxHeight: 320,
+                            minHeight: 220,
+                            overflowY: 'auto',
+                            borderRadius: 2,
+                          }}
+                        >
+                          <Stack spacing={1}>
+                            {workshopChat.length === 0 && (
+                              <Typography variant="caption" color="text.secondary">
+                                Start by describing a theme and desired problem style.
+                              </Typography>
+                            )}
+                            {workshopChat.map((message, index) => (
+                              <Paper
+                                key={`workshop-message-${index}`}
+                                variant="outlined"
+                                sx={{
+                                  p: 1,
+                                  borderRadius: 1.5,
+                                  bgcolor:
+                                    message.role === 'assistant'
+                                      ? 'transparent'
+                                      : (theme) =>
+                                          theme.palette.mode === 'dark'
+                                            ? 'rgba(87, 243, 51, 0.08)'
+                                            : 'rgba(76, 195, 35, 0.08)',
+                                }}
+                              >
+                                <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
+                                  {message.role === 'assistant' ? 'Assistant' : 'You'}
+                                </Typography>
+                                <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                                  {message.content}
+                                </Typography>
+                              </Paper>
+                            ))}
+                          </Stack>
+                        </Paper>
 
-                    <TextField
-                      label="Workshop message"
-                      multiline
-                      minRows={2}
-                      value={workshopInput}
-                      onChange={(event) => onWorkshopInputChange(event.target.value)}
-                      placeholder="Ex: I want a music-themed sliding-window challenge with object input."
-                      fullWidth
-                    />
-                    <Stack direction="row" spacing={1}>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={onWorkshopSendMessage}
-                        disabled={workshopStatus === 'generating' || workshopInput.trim().length === 0}
-                      >
-                        {workshopStatus === 'generating' ? 'Thinking...' : 'Send'}
-                      </Button>
-                    </Stack>
+                        <TextField
+                          label="Workshop message"
+                          multiline
+                          minRows={2}
+                          value={workshopInput}
+                          onChange={(event) => onWorkshopInputChange(event.target.value)}
+                          placeholder="Ex: I want a music-themed sliding-window challenge with object input."
+                          fullWidth
+                        />
+                        <Stack direction="row" spacing={1}>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={onWorkshopSendMessage}
+                            disabled={workshopStatus === 'generating' || workshopInput.trim().length === 0}
+                          >
+                            {workshopStatus === 'generating' ? 'Thinking...' : 'Send'}
+                          </Button>
+                        </Stack>
+                      </>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        Click Get Started to generate your first workshop draft, then continue refining it with assistant chat.
+                      </Typography>
+                    )}
 
                     {workshopError && (
                       <Typography variant="body2" color="warning.main">
@@ -378,64 +397,66 @@ export function AlgoLensProblemPane({
                   </Stack>
                 </Grid>
 
-                <Grid item xs={12} md={5}>
-                  <Stack spacing={1.25}>
-                    <Typography variant="h6" component="h3">
-                      Live spec card
-                    </Typography>
-                    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, minHeight: 300 }}>
-                      {!workshopSpecDraft ? (
-                        <Typography variant="caption" color="text.secondary">
-                          Waiting for structured JSON spec draft from workshop responses.
-                        </Typography>
-                      ) : (
-                        <Stack spacing={1}>
-                          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                            <Chip size="small" label={workshopSpecDraft.algorithmPattern} />
-                            <Chip size="small" label={workshopSpecDraft.difficulty} />
-                            <Chip size="small" label={`v${workshopSpecDraft.version}`} />
-                          </Stack>
-                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                            {workshopSpecDraft.title}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                            {workshopSpecDraft.problemStatement}
-                          </Typography>
+                {hasWorkshopStarted && (
+                  <Grid item xs={12} md={5}>
+                    <Stack spacing={1.25}>
+                      <Typography variant="h6" component="h3">
+                        Live spec card
+                      </Typography>
+                      <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, minHeight: 300 }}>
+                        {!workshopSpecDraft ? (
                           <Typography variant="caption" color="text.secondary">
-                            Input contract: {workshopSpecDraft.inputContract.type}
+                            Waiting for structured JSON spec draft from workshop responses.
                           </Typography>
-                          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                            {workshopSpecDraft.inputContract.shapeDescription}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            Examples: {workshopSpecDraft.examples.length}
-                          </Typography>
-                          <Stack spacing={0.35}>
-                            {workshopSpecDraft.examples.slice(0, 2).map((example, index) => (
-                              <Typography
-                                key={`workshop-example-preview-${index}`}
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{ whiteSpace: 'pre-wrap' }}
-                              >
-                                {index + 1}. {JSON.stringify(example.input)} {'->'} {JSON.stringify(example.output)}
-                              </Typography>
-                            ))}
+                        ) : (
+                          <Stack spacing={1}>
+                            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                              <Chip size="small" label={workshopSpecDraft.algorithmPattern} />
+                              <Chip size="small" label={workshopSpecDraft.difficulty} />
+                              <Chip size="small" label={`v${workshopSpecDraft.version}`} />
+                            </Stack>
+                            <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                              {workshopSpecDraft.title}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                              {workshopSpecDraft.problemStatement}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              Input contract: {workshopSpecDraft.inputContract.type}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                              {workshopSpecDraft.inputContract.shapeDescription}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              Examples: {workshopSpecDraft.examples.length}
+                            </Typography>
+                            <Stack spacing={0.35}>
+                              {workshopSpecDraft.examples.slice(0, 2).map((example, index) => (
+                                <Typography
+                                  key={`workshop-example-preview-${index}`}
+                                  variant="caption"
+                                  color="text.secondary"
+                                  sx={{ whiteSpace: 'pre-wrap' }}
+                                >
+                                  {index + 1}. {JSON.stringify(example.input)} {'->'} {JSON.stringify(example.output)}
+                                </Typography>
+                              ))}
+                            </Stack>
                           </Stack>
-                        </Stack>
-                      )}
-                    </Paper>
+                        )}
+                      </Paper>
 
-                    <Button
-                      variant="contained"
-                      size="small"
-                      onClick={onWorkshopStartChallenge}
-                      disabled={!workshopSpecDraft || workshopStatus === 'generating'}
-                    >
-                      Start challenge from spec
-                    </Button>
-                  </Stack>
-                </Grid>
+                      <Button
+                        variant="contained"
+                        size="small"
+                        onClick={onWorkshopStartChallenge}
+                        disabled={!workshopSpecDraft || workshopStatus === 'generating'}
+                      >
+                        Start challenge from spec
+                      </Button>
+                    </Stack>
+                  </Grid>
+                )}
               </Grid>
             </CardContent>
           </Card>
@@ -635,7 +656,7 @@ export function AlgoLensProblemPane({
               >
                 <Chip label={selectedAlgorithm.label} color="primary" size="small" />
                 <Chip label={selectedAlgorithm.family} size="small" />
-                <Chip label={topic.trim() || 'music'} size="small" />
+                {topic.trim() ? <Chip label={topic.trim()} size="small" /> : null}
               </Stack>
               <Typography variant="h4" component="h2" gutterBottom>
                 {problem.title}

@@ -94,7 +94,7 @@ const defaultDiagnostics: RuntimeDiagnostics = {
 };
 
 const initialState: AlgoLensSessionState = {
-  topic: 'music',
+  topic: '',
   algorithmId: 'sliding-window',
   difficulty: 'beginner',
   modelId: defaultModelId,
@@ -120,13 +120,7 @@ const initialState: AlgoLensSessionState = {
   hasSolvedProblem: false,
   generationDiagnostics: null,
   generationAttempts: [],
-  workshopChat: [
-    {
-      role: 'assistant',
-      content:
-        'Tell me your theme and preferred algorithm style, and we can co-design a challenge spec before generating code.',
-    },
-  ],
+  workshopChat: [],
   workshopInput: '',
   workshopStatus: 'idle',
   workshopError: '',

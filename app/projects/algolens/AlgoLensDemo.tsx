@@ -12,6 +12,7 @@ import Grid from '@mui/material/Grid';
 import Select, { SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import Image from 'next/image';
 import type { AlgoLensWorkspaceRunSummary } from './AlgoLensWorkspace';
 import { AlgoLensControlCard } from './components/AlgoLensControlCard';
 import { AlgoLensProblemPane } from './components/AlgoLensProblemPane';
@@ -74,6 +75,33 @@ type ImplementationPayload = {
   referenceSolution: string;
 };
 
+function containsStandaloneEllipsis(source: string) {
+  return /(?:^|\n)\s*\.\.\.\s*;?\s*(?=\n|$)/.test(source);
+}
+
+function hasValidSolveChallengeFunction(source: string) {
+  const signatureMatch = source.match(/function\s+solveChallenge\s*\(([^)]*)\)/);
+  if (!signatureMatch?.[1]) {
+    return false;
+  }
+
+  const parameterCount = signatureMatch[1]
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean).length;
+
+  if (parameterCount !== 1) {
+    return false;
+  }
+
+  try {
+    new Function(`${source}\nreturn true;`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function parseImplementationPayload(raw: string): ImplementationPayload | null {
   const firstBrace = raw.indexOf('{');
   const lastBrace = raw.lastIndexOf('}');
@@ -94,13 +122,30 @@ function parseImplementationPayload(raw: string): ImplementationPayload | null {
         ? parsed.referenceSolution.trim()
         : '';
 
-    if (!starterCode || !referenceSolution) {
+    const sanitizedStarterCode = sanitizeRunnableCode(starterCode);
+    const sanitizedReferenceSolution = sanitizeRunnableCode(referenceSolution);
+
+    if (!sanitizedStarterCode || !sanitizedReferenceSolution) {
+      return null;
+    }
+
+    if (
+      containsStandaloneEllipsis(sanitizedStarterCode) ||
+      containsStandaloneEllipsis(sanitizedReferenceSolution)
+    ) {
+      return null;
+    }
+
+    if (
+      !hasValidSolveChallengeFunction(sanitizedStarterCode) ||
+      !hasValidSolveChallengeFunction(sanitizedReferenceSolution)
+    ) {
       return null;
     }
 
     return {
-      starterCode,
-      referenceSolution,
+      starterCode: sanitizedStarterCode,
+      referenceSolution: sanitizedReferenceSolution,
     };
   } catch {
     return null;
@@ -288,7 +333,12 @@ export default function AlgoLensDemo() {
     specFreezeFailureCount,
   } = state;
 
-  const setTopic = (value: string) => setValue('topic', value);
+  const setTopic = (value: string) => {
+    setValue('topic', value);
+    if (value.trim().length > 0 && workshopError) {
+      setValue('workshopError', '');
+    }
+  };
   const setAlgorithmId = (value: AlgorithmId) =>
     setValue('algorithmId', value);
   const setDifficulty = (value: Difficulty) => setValue('difficulty', value);
@@ -622,13 +672,7 @@ export default function AlgoLensDemo() {
       },
       qualityRejectionCount: 0,
       specFreezeFailureCount: 0,
-      workshopChat: [
-        {
-          role: 'assistant',
-          content:
-            'Tell me your theme and preferred algorithm style, and we can co-design a challenge spec before generating code.',
-        },
-      ],
+      workshopChat: [],
       workshopInput: '',
       workshopStatus: 'idle',
       workshopError: '',
@@ -827,11 +871,17 @@ export default function AlgoLensDemo() {
 
   const seedWorkshopDefaults = async () => {
     if (!engineRef.current) {
-      setWorkshopError('Load the local model before generating defaults.');
+      setWorkshopError('Load the local model before clicking Get Started.');
       return;
     }
 
-    const defaultTopic = topic.trim() || 'music';
+    const trimmedTopic = topic.trim();
+    if (!trimmedTopic) {
+      setWorkshopError('Enter a theme or topic before clicking Get Started.');
+      return;
+    }
+
+    const defaultTopic = trimmedTopic;
     const seedPrompt = `Create a sane default workshop spec for this challenge.
 Theme/topic: ${defaultTopic}
 Algorithm pattern: ${selectedAlgorithm.id}
@@ -969,7 +1019,7 @@ Requirements:
             (previous) => (previous as number) + 1,
           );
           validationRetryNote =
-            'Previous response did not return valid JSON implementation payload. Return only the required JSON object with starterCode and referenceSolution.';
+            'Previous response did not return a valid implementation payload. Return only the required JSON object with syntactically valid solveChallenge(input) code for both starterCode and referenceSolution, and never use placeholder ellipsis (...).';
           appendLog(
             `Implementation attempt ${attempt + 1} returned invalid payload; retrying.`,
           );
@@ -1098,7 +1148,11 @@ Requirements:
         validationAttempts: 0,
       });
       setProblem(null);
-      appendLog(`Generating ${selectedAlgorithm.label} problem for ${topic}.`);
+      appendLog(
+        `Generating ${selectedAlgorithm.label} problem for ${
+          topic.trim() || 'an open-ended theme'
+        }.`
+      );
       const baseRetryNotes = [
         '',
         'Previous output was low quality. Provide concrete story details, exactly 4 valid EXAMPLES lines (Input/Output JSON), and ensure starter code is incomplete while solution code is correct and non-trivial. Every EXAMPLE must use one input literal for solveChallenge(input).',
@@ -1465,6 +1519,36 @@ Requirements:
       <Box sx={{ mb: { xs: 5, md: 7 } }}>
         <Stack
           direction="row"
+          spacing={1.5}
+          alignItems="center"
+          sx={{ mb: 1 }}
+        >
+          <Box
+            sx={{
+              width: { xs: 48, sm: 56, md: 64 },
+              height: { xs: 48, sm: 56, md: 64 },
+              borderRadius: 2,
+              p: 0.75,
+              border: '1px solid',
+              borderColor: 'divider',
+              backgroundColor: 'background.paper',
+            }}
+          >
+            <Image
+              src="/brand/algolens/algolens-logo.png"
+              alt="AlgoLens logo"
+              width={64}
+              height={64}
+              priority
+              style={{ width: '100%', height: '100%' }}
+            />
+          </Box>
+          <Typography variant="h2" component="h1">
+            AlgoLens
+          </Typography>
+        </Stack>
+        <Stack
+          direction="row"
           spacing={1}
           flexWrap="wrap"
           useFlexGap
@@ -1475,12 +1559,8 @@ Requirements:
           <Chip label="No API key" size="small" />
           <Chip label="No paid calls" size="small" />
         </Stack>
-        <Typography variant="h2" component="h1" gutterBottom>
-          AlgoLens
-        </Typography>
         <Typography variant="h5" color="text.secondary" sx={{ maxWidth: 860 }}>
-          Learn algorithms through problems about things you actually care
-          about.
+          See algorithms differently.
         </Typography>
         <Typography
           variant="body1"

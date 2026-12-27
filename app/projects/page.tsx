@@ -351,7 +351,7 @@ export default function Projects() {
         <Divider sx={{ mb: 4 }} />
 
         <Grid container spacing={3.5} alignItems="center">
-          <Grid item xs={12} md={7}>
+          <Grid item xs={12} md={12}>
             <Stack
               direction="row"
               spacing={1.5}
@@ -363,29 +363,28 @@ export default function Projects() {
                   width: { xs: 48, sm: 56, md: 64 },
                   height: { xs: 48, sm: 56, md: 64 },
                   borderRadius: 2,
+                  p: 0.75,
                   border: '1px solid',
                   borderColor: 'divider',
-                  display: 'grid',
-                  placeItems: 'center',
-                  background: (theme) =>
-                    theme.palette.mode === 'dark'
-                      ? 'linear-gradient(135deg, rgba(87, 243, 51, 0.14), rgba(184, 109, 255, 0.14))'
-                      : 'linear-gradient(135deg, rgba(99, 65, 226, 0.12), rgba(76, 195, 35, 0.12))',
+                  backgroundColor: 'background.paper',
                 }}
               >
-                <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>
-                  AL
-                </Typography>
+                <Image
+                  src="/brand/algolens/algolens-logo.png"
+                  alt="AlgoLens logo"
+                  width={64}
+                  height={64}
+                  style={{ width: '100%', height: '100%' }}
+                />
               </Box>
-              <Box>
-                <Typography variant="h3" component="h2">
-                  AlgoLens
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                  Browser-only WebLLM algorithm tutor
-                </Typography>
-              </Box>
+              <Typography variant="h3" component="h2">
+                AlgoLens
+              </Typography>
             </Stack>
+
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Browser-only WebLLM algorithm tutor
+            </Typography>
 
             <Typography variant="body1" color="text.secondary" paragraph>
               AlgoLens turns canonical algorithm challenges into personalized
@@ -416,37 +415,6 @@ export default function Projects() {
             >
               Try AlgoLens
             </Button>
-          </Grid>
-
-          <Grid item xs={12} md={5}>
-            <Card
-              variant="outlined"
-              sx={{
-                borderRadius: 3,
-                overflow: 'hidden',
-                background: (theme) =>
-                  theme.palette.mode === 'dark'
-                    ? 'linear-gradient(180deg, rgba(16, 22, 38, 0.98), rgba(7, 10, 18, 0.98))'
-                    : 'linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(242, 245, 251, 0.98))',
-              }}
-            >
-              <CardContent sx={{ p: 2.5 }}>
-                <Stack spacing={1.5}>
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                    <Chip label="music" color="primary" size="small" />
-                    <Chip label="Two Sum" size="small" />
-                    <Chip label="Beginner" size="small" />
-                  </Stack>
-                  <Typography variant="h6">
-                    Generate a fresh music-flavored DP challenge.
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    runs locally: WebGPU model load, JSON problem output, no API
-                    key
-                  </Typography>
-                </Stack>
-              </CardContent>
-            </Card>
           </Grid>
         </Grid>
       </Box>
