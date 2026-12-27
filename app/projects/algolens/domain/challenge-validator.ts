@@ -1,4 +1,4 @@
-import type { ChallengeSpec } from './challenge-spec';
+import type { ChallengeSpec } from './challenge-spec.ts';
 
 export type ValidationErrorCategory =
   | 'SIGNATURE_INVALID'
@@ -133,11 +133,39 @@ function resolveSolveChallenge(referenceSolution: string) {
   }
 }
 
+export function checkStaticContradictions(
+  examples: { input: unknown; output: unknown }[],
+): string | null {
+  for (let i = 0; i < examples.length; i += 1) {
+    for (let j = i + 1; j < examples.length; j += 1) {
+      if (deepEqual(examples[i].input, examples[j].input)) {
+        if (!deepEqual(examples[i].output, examples[j].output)) {
+          return `Contradicting outputs for identical input ${JSON.stringify(
+            examples[i].input,
+          )}: got both ${JSON.stringify(examples[i].output)} and ${JSON.stringify(
+            examples[j].output,
+          )}`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function validateChallengeSpec(
   spec: ChallengeSpec,
   referenceSolution: string,
   options: ValidationOptions = {},
 ): ValidationResult {
+  const contradiction = checkStaticContradictions(spec.examples);
+  if (contradiction) {
+    return {
+      success: false,
+      errorCategory: 'OUTPUT_MISMATCH',
+      errorMessage: contradiction,
+    };
+  }
+
   const maxExampleRuntimeMs = options.maxExampleRuntimeMs ?? 100;
   const resolved = resolveSolveChallenge(referenceSolution);
 

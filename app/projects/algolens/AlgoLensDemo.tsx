@@ -36,6 +36,7 @@ import {
 } from './domain/challenge-spec';
 import {
   validateChallengeSpec,
+  checkStaticContradictions,
   type ValidationErrorCategory,
 } from './domain/challenge-validator';
 import {
@@ -444,7 +445,14 @@ export default function AlgoLensDemo() {
         'unhandledrejection',
         handleUnhandledRejection
       );
+      if (engineRef.current) {
+        engineRef.current.unload().catch((e) => {
+          console.warn('Soft GPU unload exception on unmount:', e);
+        });
+        engineRef.current = null;
+      }
       workerRef.current?.terminate();
+      workerRef.current = null;
     };
   }, [appendLog, refreshDiagnostics]);
 
@@ -647,7 +655,12 @@ export default function AlgoLensDemo() {
   };
 
   const handleModelChange = (event: SelectChangeEvent) => {
-    engineRef.current = null;
+    if (engineRef.current) {
+      engineRef.current.unload().catch((e) => {
+        console.warn('Soft GPU unload exception on model change:', e);
+      });
+      engineRef.current = null;
+    }
     workerRef.current?.terminate();
     workerRef.current = null;
     patchValues({
@@ -685,6 +698,16 @@ export default function AlgoLensDemo() {
     setProblem(null);
     refreshDiagnostics();
     appendLog(`Load requested for ${modelId}.`);
+
+    if (engineRef.current) {
+      try {
+        appendLog('Unloading previous WebLLM engine model/GPU state...');
+        await engineRef.current.unload();
+      } catch (e) {
+        console.warn('Soft GPU unload exception during reload:', e);
+      }
+      engineRef.current = null;
+    }
 
     if (typeof Worker === 'undefined') {
       const message =
@@ -1116,6 +1139,14 @@ Requirements:
     if (!workshopSpecDraft) {
       setWorkshopError(
         'Workshop needs a valid JSON spec draft before starting the challenge.',
+      );
+      return;
+    }
+
+    const contradiction = checkStaticContradictions(workshopSpecDraft.examples);
+    if (contradiction) {
+      setWorkshopError(
+        `Cannot start challenge: ${contradiction}`,
       );
       return;
     }

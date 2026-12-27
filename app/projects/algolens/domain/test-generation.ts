@@ -1,5 +1,5 @@
-import { inferFunctionName, sanitizeRunnableCode } from './code-utils';
-import type { ProblemTestCase } from './types';
+import { inferFunctionName, sanitizeRunnableCode } from './code-utils.ts';
+import type { ProblemTestCase } from './types.ts';
 
 function formatValue(value: unknown) {
   try {
@@ -78,7 +78,7 @@ function parseLiteral(text: string) {
   }
 }
 
-function splitTopLevelCommaSeparated(text: string) {
+export function splitTopLevelCommaSeparated(text: string) {
   const parts: string[] = [];
   let current = '';
   let depthParen = 0;
