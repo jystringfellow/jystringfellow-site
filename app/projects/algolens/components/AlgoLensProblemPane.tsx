@@ -28,6 +28,7 @@ import {
   type Difficulty,
 } from '../algorithms';
 import type { ChallengeSpec } from '../domain/challenge-spec';
+import type { StageLocks } from '../domain/stage-locks';
 import { inferFunctionName } from '../domain/code-utils';
 import type { ProblemTestCase } from '../domain/types';
 import type {
@@ -43,6 +44,7 @@ import type {
   GenerationAttemptDiagnostics,
   GenerateStatus,
   HintStatus,
+  StageProblemDraft,
   TestsStatus,
   ValidationTelemetry,
   WorkflowPhase,
@@ -239,7 +241,13 @@ type AlgoLensProblemPaneProps = {
   workshopInput: string;
   workshopStatus: WorkshopStatus;
   workshopError: string;
-  workshopSpecDraft: ChallengeSpec | null;
+  stageError: string;
+  stageNotice: string;
+  stageProblemDraft: StageProblemDraft | null;
+  stageContractDraft: ChallengeSpec['inputContract'] | null;
+  stageOutputContractDraft: ChallengeSpec['outputContract'] | null;
+  stageExamplesDraft: ChallengeSpec['examples'];
+  stageLocks: StageLocks;
   workflowPhase: WorkflowPhase;
   frozenSpec: ChallengeSpec | null;
   validationCategory: string;
@@ -250,8 +258,17 @@ type AlgoLensProblemPaneProps = {
   validationMessage: string;
   onWorkshopInputChange: (value: string) => void;
   onWorkshopSendMessage: () => void;
-  onWorkshopSeedDefaults: () => void;
   onWorkshopStartChallenge: () => void;
+  onLockStageProblem: () => void;
+  onLockStageContract: () => void;
+  onLockStageExamples: () => void;
+  onLockImplementationReview: () => void;
+  onRetryStageProblem: () => void;
+  onRetryStageContract: () => void;
+  onRetryStageExamples: () => void;
+  onEditBackToProblemStage: () => void;
+  onEditBackToContractStage: () => void;
+  onEditBackToExamplesStage: () => void;
   onTopicChange: (value: string) => void;
   onAlgorithmChange: (event: SelectChangeEvent) => void;
   onDifficultyChange: (event: SelectChangeEvent) => void;
@@ -290,7 +307,13 @@ export function AlgoLensProblemPane({
   workshopInput,
   workshopStatus,
   workshopError,
-  workshopSpecDraft,
+  stageError,
+  stageNotice,
+  stageProblemDraft,
+  stageContractDraft,
+  stageOutputContractDraft,
+  stageExamplesDraft,
+  stageLocks,
   workflowPhase,
   frozenSpec,
   validationCategory,
@@ -301,8 +324,17 @@ export function AlgoLensProblemPane({
   validationMessage,
   onWorkshopInputChange,
   onWorkshopSendMessage,
-  onWorkshopSeedDefaults,
   onWorkshopStartChallenge,
+  onLockStageProblem,
+  onLockStageContract,
+  onLockStageExamples,
+  onLockImplementationReview,
+  onRetryStageProblem,
+  onRetryStageContract,
+  onRetryStageExamples,
+  onEditBackToProblemStage,
+  onEditBackToContractStage,
+  onEditBackToExamplesStage,
   onTopicChange,
   onAlgorithmChange,
   onDifficultyChange,
@@ -334,13 +366,15 @@ export function AlgoLensProblemPane({
   const patternRationale =
     problem?.canonicalMapping.find((item: string) => item.trim().length > 0) ??
     selectedAlgorithm.canonicalConcept;
-  const hasWorkshopStarted = workshopChat.length > 0 || Boolean(workshopSpecDraft);
-  const isTopicMissing = topic.trim().length === 0;
 
   const workflowLabels: Record<WorkflowPhase, string> = {
     workshop: 'Workshop',
+    'workshop-problem': 'Lock Problem',
+    'workshop-contract': 'Lock Contract',
+    'workshop-examples': 'Lock Examples',
     'spec-freeze': 'Spec Freeze',
     validating: 'Validating',
+    'implementation-review': 'Review Implementation',
     'ide-ready': 'IDE Ready',
     failed: 'Validation Failed',
   };
@@ -398,379 +432,348 @@ export function AlgoLensProblemPane({
           </Paper>
         )}
 
-        {workflowPhase === 'workshop' && !problem && (
+        {[
+          'workshop',
+          'workshop-problem',
+          'workshop-contract',
+          'workshop-examples',
+          'implementation-review',
+        ].includes(workflowPhase) && !problem && (
           <Card variant="outlined">
             <CardContent>
-              <Grid container spacing={2}>
-                <Grid item xs={12} md={hasWorkshopStarted ? 7 : 12}>
-                  <Stack spacing={1.5}>
-                    <Typography variant="h6" component="h3">
-                      Challenge workshop
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Set theme and pattern, then collaborate to shape a clean
-                      challenge spec.
-                    </Typography>
+              <Stack spacing={2}>
+                <Typography variant="h6" component="h3">
+                  Guided challenge builder
+                </Typography>
+                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" label="1. Setup" color={workflowPhase === 'workshop' ? 'primary' : 'default'} />
+                  <Chip size="small" label="2. Problem" color={workflowPhase === 'workshop-problem' ? 'primary' : stageLocks.problemLocked ? 'success' : 'default'} />
+                  <Chip size="small" label="3. Contract" color={workflowPhase === 'workshop-contract' ? 'primary' : stageLocks.contractLocked ? 'success' : 'default'} />
+                  <Chip size="small" label="4. Examples" color={workflowPhase === 'workshop-examples' ? 'primary' : stageLocks.examplesLocked ? 'success' : 'default'} />
+                  <Chip size="small" label="5. IDE" color={workflowPhase === 'implementation-review' ? 'primary' : stageLocks.implementationLocked ? 'success' : 'default'} />
+                </Stack>
 
-                    <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2 }}>
-                      <Stack spacing={1.25}>
+                {workflowPhase === 'workshop' && (
+                  <Stack spacing={1.25}>
+                    <Typography variant="body2" color="text.secondary">
+                      Start by choosing your topic, algorithm pattern, and difficulty, then click Get Started.
+                    </Typography>
+                    <TextField
+                      label="Topic or theme"
+                      value={topic}
+                      onChange={(event) => onTopicChange(event.target.value)}
+                      fullWidth
+                    />
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                      <FormControl fullWidth>
+                        <InputLabel id="guided-algorithm-select-label">Algorithm pattern</InputLabel>
+                        <Select
+                          labelId="guided-algorithm-select-label"
+                          value={algorithmId}
+                          label="Algorithm pattern"
+                          onChange={onAlgorithmChange}
+                        >
+                          {algorithmPatterns.map((pattern) => (
+                            <MenuItem key={pattern.id} value={pattern.id}>
+                              {pattern.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                      <FormControl fullWidth>
+                        <InputLabel id="guided-difficulty-select-label">Difficulty</InputLabel>
+                        <Select
+                          labelId="guided-difficulty-select-label"
+                          value={difficulty}
+                          label="Difficulty"
+                          onChange={onDifficultyChange}
+                        >
+                          {difficultyOptions.map((option) => (
+                            <MenuItem key={option.value} value={option.value}>
+                              {option.label}
+                            </MenuItem>
+                          ))}
+                        </Select>
+                      </FormControl>
+                    </Stack>
+                    <Button
+                      variant="contained"
+                      onClick={onWorkshopStartChallenge}
+                      disabled={workshopStatus === 'generating' || topic.trim().length === 0}
+                      sx={{ alignSelf: 'flex-start' }}
+                    >
+                      Get Started
+                    </Button>
+                  </Stack>
+                )}
+
+                {stageError && (
+                  <Typography variant="body2" color="warning.main">
+                    Stage issue: {stageError}
+                  </Typography>
+                )}
+
+                {stageNotice && !stageError && (
+                  <Typography variant="body2" color="success.main">
+                    {stageNotice}
+                  </Typography>
+                )}
+
+                {stageProblemDraft && !['workshop', 'workshop-problem'].includes(workflowPhase) && (
+                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 1.5 }}>
+                    <Stack direction="row" justifyContent="space-between" spacing={1}>
+                      <Box>
                         <Typography variant="caption" sx={{ fontWeight: 700 }}>
-                          Workshop setup
+                          Locked problem draft
                         </Typography>
-                        <TextField
-                          label="Theme or topic"
-                          value={topic}
-                          onChange={(event) => onTopicChange(event.target.value)}
-                          placeholder="e.g., music, sports, food, etc."
-                          error={!hasWorkshopStarted && isTopicMissing && Boolean(workshopError)}
-                          helperText={
-                            !hasWorkshopStarted && isTopicMissing
-                              ? 'Theme/topic is required before Get Started.'
-                              : ' '
-                          }
-                          fullWidth
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          {stageProblemDraft.title}
+                        </Typography>
+                      </Box>
+                      <Button size="small" variant="text" onClick={onEditBackToProblemStage}>
+                        Edit
+                      </Button>
+                    </Stack>
+                  </Paper>
+                )}
+
+                {stageContractDraft && stageOutputContractDraft && ['workshop-examples', 'implementation-review'].includes(workflowPhase) && (
+                  <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 1.5 }}>
+                    <Stack direction="row" justifyContent="space-between" spacing={1}>
+                      <Box>
+                        <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                          Locked contract draft
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          Input: {stageContractDraft.type} - {stageContractDraft.shapeDescription}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                          Output: {stageOutputContractDraft.type} - {stageOutputContractDraft.shapeDescription}
+                        </Typography>
+                      </Box>
+                      <Button size="small" variant="text" onClick={onEditBackToContractStage}>
+                        Edit
+                      </Button>
+                    </Stack>
+                  </Paper>
+                )}
+
+                {workflowPhase === 'workshop-problem' && (
+                  <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                    {!stageProblemDraft ? (
+                      <Typography variant="body2" color="text.secondary">
+                        Generating stage A problem draft...
+                      </Typography>
+                    ) : (
+                      <Stack spacing={1}>
+                        <Typography variant="body1" sx={{ fontWeight: 700 }}>
+                          {stageProblemDraft.title}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {stageProblemDraft.problemStatement}
+                        </Typography>
+                        <Button
+                          variant="contained"
                           size="small"
-                        />
-                        <Grid container spacing={1}>
-                          <Grid item xs={12} sm={6}>
-                            <FormControl fullWidth size="small">
-                              <InputLabel id="workshop-algorithm-select-label">
-                                Algorithm
-                              </InputLabel>
-                              <Select
-                                labelId="workshop-algorithm-select-label"
-                                value={algorithmId}
-                                label="Algorithm"
-                                onChange={onAlgorithmChange}
-                              >
-                                {algorithmPatterns.map((option) => (
-                                  <MenuItem key={option.id} value={option.id}>
-                                    {option.label}
-                                  </MenuItem>
-                                ))}
-                              </Select>
-                            </FormControl>
-                          </Grid>
-                          <Grid item xs={12} sm={6}>
-                            <FormControl fullWidth size="small">
-                              <InputLabel id="workshop-difficulty-select-label">
-                                Difficulty
-                              </InputLabel>
-                              <Select
-                                labelId="workshop-difficulty-select-label"
-                                value={difficulty}
-                                label="Difficulty"
-                                onChange={onDifficultyChange}
-                              >
-                                {difficultyOptions.map((option) => (
-                                  <MenuItem key={option.value} value={option.value}>
-                                    {option.label}
-                                  </MenuItem>
-                                ))}
-                              </Select>
-                            </FormControl>
-                          </Grid>
-                        </Grid>
+                          onClick={onLockStageProblem}
+                          sx={{ alignSelf: 'flex-start' }}
+                        >
+                          Lock problem statement
+                        </Button>
                         <Button
                           variant="outlined"
                           size="small"
-                          onClick={onWorkshopSeedDefaults}
-                          disabled={
-                            workshopStatus === 'generating' ||
-                            isTopicMissing
-                          }
+                          onClick={onRetryStageProblem}
                           sx={{ alignSelf: 'flex-start' }}
                         >
-                          {workshopStatus === 'generating' ? 'Getting started...' : 'Get Started'}
+                          Regenerate problem
                         </Button>
                       </Stack>
-                    </Paper>
+                    )}
+                  </Paper>
+                )}
 
-                    {hasWorkshopStarted ? (
-                      <>
-                        <Paper
-                          variant="outlined"
-                          sx={{
-                            p: 1.25,
-                            maxHeight: 320,
-                            minHeight: 220,
-                            overflowY: 'auto',
-                            borderRadius: 2,
-                          }}
-                        >
-                          <Stack spacing={1}>
-                            {workshopChat.length === 0 && (
-                              <Typography variant="caption" color="text.secondary">
-                                Start by describing a theme and desired problem style.
-                              </Typography>
-                            )}
-                            {workshopChat.map((message, index) => (
-                              <Paper
-                                key={`workshop-message-${index}`}
-                                variant="outlined"
-                                sx={{
-                                  p: 1,
-                                  borderRadius: 1.5,
-                                  bgcolor:
-                                    message.role === 'assistant'
-                                      ? 'transparent'
-                                      : (theme) =>
-                                          theme.palette.mode === 'dark'
-                                            ? 'rgba(87, 243, 51, 0.08)'
-                                            : 'rgba(76, 195, 35, 0.08)',
-                                }}
-                              >
-                                <Typography variant="caption" sx={{ fontWeight: 700, display: 'block' }}>
-                                  {message.role === 'assistant' ? 'Assistant' : 'You'}
-                                </Typography>
-                                <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                                  {message.content}
-                                </Typography>
-                              </Paper>
-                            ))}
-                          </Stack>
-                        </Paper>
-
-                        <TextField
-                          label="Workshop message"
-                          multiline
-                          minRows={2}
-                          value={workshopInput}
-                          onChange={(event) => onWorkshopInputChange(event.target.value)}
-                          placeholder="Ex: I want a music-themed sliding-window challenge with object input."
-                          fullWidth
-                        />
+                {workflowPhase === 'workshop-contract' && (
+                  <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                    {!stageContractDraft || !stageOutputContractDraft ? (
+                      <Typography variant="body2" color="text.secondary">
+                        Generating stage B contract draft...
+                      </Typography>
+                    ) : (
+                      <Stack spacing={1}>
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          Input contract: {stageContractDraft.type}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {stageContractDraft.shapeDescription}
+                        </Typography>
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          Output contract: {stageOutputContractDraft.type}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {stageOutputContractDraft.shapeDescription}
+                        </Typography>
                         <Stack direction="row" spacing={1}>
+                          <Button
+                            variant="contained"
+                            size="small"
+                            onClick={onLockStageContract}
+                            sx={{ alignSelf: 'flex-start' }}
+                          >
+                            Lock input/output contract
+                          </Button>
                           <Button
                             variant="outlined"
                             size="small"
-                            onClick={onWorkshopSendMessage}
-                            disabled={workshopStatus === 'generating' || workshopInput.trim().length === 0}
+                            onClick={onEditBackToProblemStage}
                           >
-                            {workshopStatus === 'generating' ? 'Thinking...' : 'Send'}
+                            Edit problem
+                          </Button>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={onRetryStageContract}
+                          >
+                            Regenerate contract
                           </Button>
                         </Stack>
-                      </>
-                    ) : (
-                      <Typography variant="caption" color="text.secondary">
-                        Click Get Started to generate your first workshop draft, then continue refining it with assistant chat.
-                      </Typography>
+                      </Stack>
                     )}
-
-                    {workshopError && (
-                      <Typography variant="body2" color="warning.main">
-                        {workshopError}
-                      </Typography>
-                    )}
-                  </Stack>
-                </Grid>
-
-                {hasWorkshopStarted && (
-                  <Grid item xs={12} md={5}>
-                    <Stack spacing={1.25}>
-                      <Typography variant="h6" component="h3">
-                        Live spec card
-                      </Typography>
-                      <Paper
-                        variant="outlined"
-                        sx={{
-                          p: 1.25,
-                          borderRadius: 2,
-                          minHeight: 300,
-                          position: 'relative',
-                          overflow: 'hidden',
-                          '@keyframes pulseGlow': {
-                            '0%': { opacity: 0.5 },
-                            '50%': { opacity: 1 },
-                            '100%': { opacity: 0.5 },
-                          },
-                        }}
-                      >
-                        {workshopStatus === 'generating' ? (
-                          <Stack spacing={2} sx={{ width: '100%', py: 0.5 }}>
-                            {/* Algorithm / Complexity class slot skeleton */}
-                            <Stack direction="row" spacing={1}>
-                              <Box
-                                sx={{
-                                  width: 80,
-                                  height: 24,
-                                  borderRadius: 1,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark'
-                                      ? 'linear-gradient(90deg, #1f2937, #111827)'
-                                      : 'linear-gradient(90deg, #e5e7eb, #f3f4f6)',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                              <Box
-                                sx={{
-                                  width: 100,
-                                  height: 24,
-                                  borderRadius: 1,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark'
-                                      ? 'linear-gradient(90deg, #1f2937, #111827)'
-                                      : 'linear-gradient(90deg, #e5e7eb, #f3f4f6)',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                            </Stack>
-                            {/* Title skeleton with JYS glow accent */}
-                            <Box
-                              sx={{
-                                width: '70%',
-                                height: 28,
-                                borderRadius: 1.5,
-                                background: (theme) =>
-                                  theme.palette.mode === 'dark'
-                                    ? 'linear-gradient(90deg, rgba(87, 243, 51, 0.25), rgba(184, 109, 255, 0.25))'
-                                    : 'linear-gradient(90deg, rgba(76, 195, 35, 0.2), rgba(156, 39, 176, 0.2))',
-                                animation: 'pulseGlow 2s ease-in-out infinite',
-                              }}
-                            />
-                            {/* Problem description lines */}
-                            <Stack spacing={1}>
-                              <Box
-                                sx={{
-                                  width: '100%',
-                                  height: 14,
-                                  borderRadius: 0.5,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                              <Box
-                                sx={{
-                                  width: '95%',
-                                  height: 14,
-                                  borderRadius: 0.5,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                              <Box
-                                sx={{
-                                  width: '80%',
-                                  height: 14,
-                                  borderRadius: 0.5,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                            </Stack>
-                            {/* Complexity / Contract shapes */}
-                            <Stack direction="row" spacing={1} alignItems="center">
-                              <Box
-                                sx={{
-                                  width: 140,
-                                  height: 18,
-                                  borderRadius: 0.75,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
-                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
-                                }}
-                              />
-                            </Stack>
-                            {/* JSON Examples */}
-                            <Stack spacing={1} sx={{ mt: 1 }}>
-                              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                                Deterministic Examples:
-                              </Typography>
-                              <Box
-                                sx={{
-                                  width: '90%',
-                                  height: 20,
-                                  borderRadius: 1,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark'
-                                      ? 'linear-gradient(90deg, rgba(87, 243, 51, 0.1), rgba(87, 243, 51, 0.18))'
-                                      : 'linear-gradient(90deg, rgba(76, 195, 35, 0.1), rgba(76, 195, 35, 0.18))',
-                                  animation: 'pulseGlow 1.8s ease-in-out infinite',
-                                }}
-                              />
-                              <Box
-                                sx={{
-                                  width: '85%',
-                                  height: 20,
-                                  borderRadius: 1,
-                                  background: (theme) =>
-                                    theme.palette.mode === 'dark'
-                                      ? 'linear-gradient(90deg, rgba(184, 109, 255, 0.1), rgba(184, 109, 255, 0.18))'
-                                      : 'linear-gradient(90deg, rgba(156, 39, 176, 0.1), rgba(156, 39, 176, 0.18))',
-                                  animation: 'pulseGlow 1.8s ease-in-out infinite',
-                                }}
-                              />
-                            </Stack>
-                          </Stack>
-                        ) : !workshopSpecDraft ? (
-                          <Typography variant="caption" color="text.secondary">
-                            Waiting for structured JSON spec draft from workshop responses.
-                          </Typography>
-                        ) : (
-                          <Stack spacing={1}>
-                            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                              <Chip size="small" label={workshopSpecDraft.algorithmPattern} />
-                              <Chip size="small" label={workshopSpecDraft.difficulty} />
-                              <Chip size="small" label={`v${workshopSpecDraft.version}`} />
-                            </Stack>
-                            <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                              {workshopSpecDraft.title}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                              {workshopSpecDraft.problemStatement}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              Input contract: {workshopSpecDraft.inputContract.type}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
-                              {workshopSpecDraft.inputContract.shapeDescription}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              Examples: {workshopSpecDraft.examples.length}
-                            </Typography>
-                            <Stack spacing={0.35}>
-                              {workshopSpecDraft.examples.slice(0, 2).map((example, index) => (
-                                <Typography
-                                  key={`workshop-example-preview-${index}`}
-                                  variant="caption"
-                                  color="text.secondary"
-                                  sx={{ whiteSpace: 'pre-wrap' }}
-                                >
-                                  {index + 1}. {JSON.stringify(example.input)} {'->'} {JSON.stringify(example.output)}
-                                </Typography>
-                              ))}
-                            </Stack>
-                          </Stack>
-                        )}
-                      </Paper>
-
-                      <Button
-                        variant="contained"
-                        size="small"
-                        onClick={onWorkshopStartChallenge}
-                        disabled={!workshopSpecDraft || workshopStatus === 'generating'}
-                      >
-                        Start challenge from spec
-                      </Button>
-                    </Stack>
-                  </Grid>
+                  </Paper>
                 )}
-              </Grid>
+
+                {workflowPhase === 'workshop-examples' && (
+                  <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                    {stageExamplesDraft.length === 0 ? (
+                      <Typography variant="body2" color="text.secondary">
+                        Generating stage C deterministic examples...
+                      </Typography>
+                    ) : (
+                      <Stack spacing={1}>
+                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                          Deterministic examples ({stageExamplesDraft.length})
+                        </Typography>
+                        {stageExamplesDraft.map((example, index) => (
+                          <Typography key={`staged-example-${index}`} variant="caption" color="text.secondary">
+                            {index + 1}. {JSON.stringify(example.input)} {'->'} {JSON.stringify(example.output)}
+                          </Typography>
+                        ))}
+                        <Stack direction="row" spacing={1}>
+                          <Button
+                            variant="contained"
+                            size="small"
+                            onClick={onLockStageExamples}
+                            sx={{ alignSelf: 'flex-start' }}
+                          >
+                            Lock examples and generate implementation
+                          </Button>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={onEditBackToContractStage}
+                          >
+                            Edit contract
+                          </Button>
+                          <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={onRetryStageExamples}
+                          >
+                            Regenerate examples
+                          </Button>
+                        </Stack>
+                      </Stack>
+                    )}
+                  </Paper>
+                )}
+
+                {workflowPhase === 'implementation-review' && (
+                  <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                    <Stack spacing={1}>
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        Final review checkpoint
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Problem, contract, and examples are locked. Confirm and generate the IDE workspace.
+                      </Typography>
+                      <Stack direction="row" spacing={1}>
+                        <Button
+                          variant="contained"
+                          size="small"
+                          onClick={onLockImplementationReview}
+                        >
+                          Generate IDE workspace
+                        </Button>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={onEditBackToExamplesStage}
+                        >
+                          Edit examples
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                )}
+
+                {['workshop-problem', 'workshop-contract', 'workshop-examples'].includes(workflowPhase) && (
+                  <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                    <Stack spacing={1}>
+                      <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                        Algo-Assistant (stage feedback)
+                      </Typography>
+                      <Stack spacing={0.75} sx={{ maxHeight: 180, overflowY: 'auto' }}>
+                        {workshopChat.slice(-6).map((entry, index) => (
+                          <Typography
+                            key={`guided-chat-${index}-${entry.role}`}
+                            variant="body2"
+                            color={entry.role === 'assistant' ? 'text.primary' : 'text.secondary'}
+                          >
+                            {entry.role === 'assistant' ? 'Assistant: ' : 'You: '}
+                            {entry.content}
+                          </Typography>
+                        ))}
+                      </Stack>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Ask for a stage adjustment"
+                          value={workshopInput}
+                          onChange={(event) => onWorkshopInputChange(event.target.value)}
+                        />
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={onWorkshopSendMessage}
+                          disabled={workshopStatus === 'generating' || workshopInput.trim().length === 0}
+                        >
+                          Send
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                )}
+              </Stack>
             </CardContent>
           </Card>
         )}
 
-        {!problem && generateStatus !== 'generating' && workflowPhase !== 'workshop' && (
+        {!problem &&
+          generateStatus !== 'generating' &&
+          ![
+            'workshop',
+            'workshop-problem',
+            'workshop-contract',
+            'workshop-examples',
+            'implementation-review',
+          ].includes(workflowPhase) && (
           <Paper variant="outlined" sx={{ p: { xs: 2.75, sm: 3.25 }, borderRadius: 3 }}>
             <Typography variant="h6" gutterBottom>
               Your challenge appears here after generation.
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Use workshop chat to draft a spec, then start the challenge from
-              the live spec card.
+              Return to the guided builder to restart from setup and stage locks.
             </Typography>
             <Button
               variant="contained"
@@ -882,6 +885,10 @@ export function AlgoLensProblemPane({
                 </Typography>
 
                 <Typography variant="body2" color="text.secondary">
+                  Output contract: {frozenSpec.outputContract.type} - {frozenSpec.outputContract.shapeDescription}
+                </Typography>
+
+                <Typography variant="body2" color="text.secondary">
                   Frozen examples: {frozenSpec.examples.length}
                 </Typography>
 
@@ -932,7 +939,50 @@ export function AlgoLensProblemPane({
           </Paper>
         )}
 
-        {problem && (
+        {workflowPhase === 'implementation-review' && problem && (
+          <Card variant="outlined">
+            <CardContent>
+              <Stack spacing={1.5}>
+                <Typography variant="h6" component="h3">
+                  Implementation review lock
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  The generated implementation passed validation. Lock this stage to
+                  unlock the IDE and start solving.
+                </Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" color="success" label="Validation passed" />
+                  <Chip size="small" label={`Frozen examples ${frozenSpec?.examples.length ?? 0}`} />
+                </Stack>
+                <Typography variant="caption" color="text.secondary">
+                  Reference solution remains locked until walkthrough unlock conditions are met.
+                </Typography>
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  Starter code preview
+                </Typography>
+                <ReadOnlyMonacoEditor code={problem.starterCode} />
+                <Button
+                  variant="contained"
+                  size="small"
+                  onClick={onLockImplementationReview}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  Lock implementation and open IDE
+                </Button>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={onEditBackToExamplesStage}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  Edit examples
+                </Button>
+              </Stack>
+            </CardContent>
+          </Card>
+        )}
+
+        {problem && workflowPhase === 'ide-ready' && (
           <>
             <Paper
               ref={problemHeaderRef}

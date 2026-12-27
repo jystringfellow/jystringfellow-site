@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { splitTopLevelCommaSeparated, looksLowSignalTestSet } from '../app/projects/algolens/domain/test-generation.ts';
-import { validateChallengeSpec, checkStaticContradictions } from '../app/projects/algolens/domain/challenge-validator.ts';
+import {
+  validateChallengeSpec,
+  checkStaticContradictions,
+  validateStageExamples,
+  validateContractExamplesConsistency,
+} from '../app/projects/algolens/domain/challenge-validator.ts';
 import { parseWorkshopSpec } from '../app/projects/algolens/domain/challenge-spec.ts';
 import type { ChallengeSpec } from '../app/projects/algolens/domain/challenge-spec.ts';
 import type { ProblemTestCase } from '../app/projects/algolens/domain/types.ts';
@@ -80,11 +85,15 @@ test('validateChallengeSpec - validates signature constraints', () => {
     version: '2026.1',
     title: 'Sum algorithm',
     problemStatement: 'Sum two numbers passed in an array as a single input.',
-    algorithmPattern: 'math',
+    algorithmPattern: 'sliding-window',
     difficulty: 'beginner',
     inputContract: {
       type: 'array',
       shapeDescription: 'array of integers',
+    },
+    outputContract: {
+      type: 'number',
+      shapeDescription: 'single number',
     },
     examples: [
       { input: [1, 2], output: 3 },
@@ -110,11 +119,15 @@ test('validateChallengeSpec - validates execution output mismatch', () => {
     version: '2026.1',
     title: 'Sum algorithm',
     problemStatement: 'Sum two numbers passed in an array as a single input.',
-    algorithmPattern: 'math',
+    algorithmPattern: 'sliding-window',
     difficulty: 'beginner',
     inputContract: {
       type: 'array',
       shapeDescription: 'array of integers',
+    },
+    outputContract: {
+      type: 'number',
+      shapeDescription: 'single number',
     },
     examples: [
       { input: [1, 2], output: 3 },
@@ -139,11 +152,15 @@ test('validateChallengeSpec - success case', () => {
     version: '2026.1',
     title: 'Sum algorithm',
     problemStatement: 'Sum two numbers passed in an array as a single input.',
-    algorithmPattern: 'math',
+    algorithmPattern: 'sliding-window',
     difficulty: 'beginner',
     inputContract: {
       type: 'array',
       shapeDescription: 'array of integers',
+    },
+    outputContract: {
+      type: 'number',
+      shapeDescription: 'single number',
     },
     examples: [
       { input: [1, 2], output: 3 },
@@ -167,11 +184,15 @@ test('validateChallengeSpec - arrow function support', () => {
     version: '2026.1',
     title: 'Sum algorithm',
     problemStatement: 'Sum two numbers passed in an array as a single input.',
-    algorithmPattern: 'math',
+    algorithmPattern: 'sliding-window',
     difficulty: 'beginner',
     inputContract: {
       type: 'array',
       shapeDescription: 'array of integers',
+    },
+    outputContract: {
+      type: 'number',
+      shapeDescription: 'single number',
     },
     examples: [
       { input: [1, 2], output: 3 },
@@ -224,6 +245,7 @@ test('parseWorkshopSpec - handles loose JSON, snake_case properties, and alterna
   assert.equal(parsed.difficulty, 'beginner'); // 'easy' normalized to 'beginner'
   assert.equal(parsed.inputContract.type, 'string');
   assert.equal(parsed.inputContract.shapeDescription, 'A single string');
+  assert.equal(parsed.outputContract.type, 'string');
   assert.equal(parsed.examples.length, 1);
   assert.equal(parsed.examples[0].input, 'hello');
   assert.equal(parsed.examples[0].output, 'olleh');
@@ -262,9 +284,70 @@ test('parseWorkshopSpec - falls back to robust markdown parsing when JSON is mis
   assert.equal(parsed.difficulty, 'intermediate');
   // Notice that sliding-window + array inputs must get restructured to object!
   assert.equal(parsed.inputContract.type, 'object');
+  assert.equal(parsed.outputContract.type, 'number');
   assert.equal(parsed.examples.length, 2);
   assert.deepEqual(parsed.examples[0].input, { array: [1, 2, 3, 4, 5], target: 6 });
   assert.deepEqual(parsed.examples[1].input, { array: [10, 20, 30], target: 30 });
   assert.deepEqual(parsed.constraints, ['Track size plays sequentially.', 'Limit exceeds 1.']);
   assert.deepEqual(parsed.edgeCases, ['Minimal arrays.']);
+});
+
+test('validateStageExamples - enforces min and unique deterministic inputs', () => {
+  const tooSmall = validateStageExamples([
+    { input: 1, output: 2 },
+    { input: 2, output: 4 },
+  ]);
+  assert.match(tooSmall ?? '', /at least 3 examples/i);
+
+  const duplicateInput = validateStageExamples([
+    { input: [1, 2], output: 3 },
+    { input: [1, 2], output: 3 },
+    { input: [2, 3], output: 5 },
+  ]);
+  assert.match(duplicateInput ?? '', /duplicate input/i);
+
+  const valid = validateStageExamples([
+    { input: [1, 2], output: 3 },
+    { input: [2, 3], output: 5 },
+    { input: [3, 4], output: 7 },
+  ]);
+  assert.equal(valid, null);
+});
+
+test('validateContractExamplesConsistency - enforces inputContract.type alignment', () => {
+  const mismatch = validateContractExamplesConsistency(
+    {
+      type: 'object',
+      shapeDescription: '{ values: number[] }',
+    },
+    {
+      type: 'number',
+      shapeDescription: 'number',
+    },
+    [
+      { input: [1, 2, 3], output: 6 },
+      { input: { values: [2, 2] }, output: 4 },
+      { input: { values: [3] }, output: 3 },
+    ],
+  );
+
+  assert.match(mismatch ?? '', /does not match inputContract\.type=object/i);
+
+  const valid = validateContractExamplesConsistency(
+    {
+      type: 'array',
+      shapeDescription: 'Array<number>',
+    },
+    {
+      type: 'number',
+      shapeDescription: 'number',
+    },
+    [
+      { input: [1, 2], output: 3 },
+      { input: [2, 3], output: 5 },
+      { input: [3, 4], output: 7 },
+    ],
+  );
+
+  assert.equal(valid, null);
 });

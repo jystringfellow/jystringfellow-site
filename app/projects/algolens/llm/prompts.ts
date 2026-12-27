@@ -34,12 +34,157 @@ type ImplementationPromptInput = {
   retryNote?: string;
 };
 
+type StageAProblemPromptInput = {
+  topic: string;
+  algorithmLabel: string;
+  difficulty: string;
+  workshopContext?: string;
+  retryNote?: string;
+};
+
+type StageBContractPromptInput = {
+  title: string;
+  problemStatement: string;
+  retryNote?: string;
+};
+
+type StageCExamplesPromptInput = {
+  title: string;
+  problemStatement: string;
+  inputContractType: string;
+  inputContractShapeDescription: string;
+  outputContractType: string;
+  outputContractShapeDescription: string;
+  retryNote?: string;
+};
+
 function formatValue(value: unknown) {
   try {
     return JSON.stringify(value);
   } catch {
     return String(value);
   }
+}
+
+export function buildStageAProblemMessages({
+  topic,
+  algorithmLabel,
+  difficulty,
+  workshopContext = '',
+  retryNote = '',
+}: StageAProblemPromptInput): LlmMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        'You are an expert coding challenge designer. Return plain text only with exactly these headings: TITLE:, PROBLEM_STATEMENT:. Do not return JSON, markdown fences, or code.',
+    },
+    {
+      role: 'user',
+      content: `Create a concise coding challenge narrative.
+
+TOPIC: ${topic}
+ALGORITHM_LABEL: ${algorithmLabel}
+DIFFICULTY: ${difficulty}
+WORKSHOP_CONTEXT:
+${workshopContext || '- none'}
+
+Rules:
+- Deeply weave TOPIC into the title and statement.
+- The function contract must conceptually be solveChallenge(input) with one input argument.
+- Keep output concise.
+
+Return exactly:
+TITLE: ...
+PROBLEM_STATEMENT: ...
+${retryNote}`,
+    },
+  ];
+}
+
+export function buildStageBContractMessages({
+  title,
+  problemStatement,
+  retryNote = '',
+}: StageBContractPromptInput): LlmMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        'You produce strict JSON only. No markdown fences. No commentary.',
+    },
+    {
+      role: 'user',
+      content: `Given this challenge narrative, return ONLY a tiny JSON object describing one-input function contract.
+
+TITLE: ${title}
+PROBLEM_STATEMENT: ${problemStatement}
+
+Return exactly:
+{
+  "inputContract": {
+    "type": "array | object | string | number | json",
+    "shapeDescription": "short human-readable shape"
+  },
+  "outputContract": {
+    "type": "array | object | string | number | boolean | json",
+    "shapeDescription": "short human-readable shape"
+  },
+  "constraints": ["...", "...", "..."]
+}
+
+Rules:
+- solveChallenge(input) accepts exactly one argument.
+- If multiple logical values are required, inputContract.type must be "object".
+- outputContract must describe the expected return value type.
+- constraints must be 2 to 4 concise strings.
+${retryNote}`,
+    },
+  ];
+}
+
+export function buildStageCExamplesMessages({
+  title,
+  problemStatement,
+  inputContractType,
+  inputContractShapeDescription,
+  outputContractType,
+  outputContractShapeDescription,
+  retryNote = '',
+}: StageCExamplesPromptInput): LlmMessage[] {
+  return [
+    {
+      role: 'system',
+      content:
+        'You produce strict JSON array only. No markdown fences. No commentary.',
+    },
+    {
+      role: 'user',
+      content: `Generate deterministic examples for this challenge.
+
+TITLE: ${title}
+PROBLEM_STATEMENT: ${problemStatement}
+INPUT_CONTRACT_TYPE: ${inputContractType}
+INPUT_CONTRACT_SHAPE: ${inputContractShapeDescription}
+OUTPUT_CONTRACT_TYPE: ${outputContractType}
+OUTPUT_CONTRACT_SHAPE: ${outputContractShapeDescription}
+
+Return exactly one JSON array with shape:
+[
+  { "input": ..., "output": ... },
+  { "input": ..., "output": ... },
+  { "input": ..., "output": ... }
+]
+
+Rules:
+- Return 3 to 4 examples.
+- Inputs must be unique and deterministic.
+- Keep array values tiny (max 4 elements) and avoid verbose payloads.
+- Must match solveChallenge(input) one-argument schema.
+- Outputs must match OUTPUT_CONTRACT_TYPE and OUTPUT_CONTRACT_SHAPE.
+${retryNote}`,
+    },
+  ];
 }
 
 export function buildWorkshopMessages(chatHistory: LlmMessage[]): LlmMessage[] {
@@ -65,6 +210,7 @@ Every response MUST end with exactly one markdown JSON block with this shape:
   "algorithmPattern": "sliding-window",
   "difficulty": "beginner",
   "inputContract": { "type": "object", "shapeDescription": "{ numbers: Array<number>, target: number }" },
+  "outputContract": { "type": "array", "shapeDescription": "Array<number>" },
   "examples": [
     { "input": { "numbers": [1, 2, 3], "target": 3 }, "output": [1, 2] }
   ],
@@ -102,6 +248,9 @@ SPEC_DIFFICULTY: ${spec.difficulty}
 SPEC_INPUT_CONTRACT:
 type=${spec.inputContract.type}
 shape=${spec.inputContract.shapeDescription}
+SPEC_OUTPUT_CONTRACT:
+type=${spec.outputContract.type}
+shape=${spec.outputContract.shapeDescription}
 SPEC_EXAMPLES:
 ${spec.examples.map((example) => `- input=${JSON.stringify(example.input)} output=${JSON.stringify(example.output)}`).join('\n')}
 SPEC_CONSTRAINTS:

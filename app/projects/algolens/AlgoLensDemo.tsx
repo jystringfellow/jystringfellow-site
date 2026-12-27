@@ -7,7 +7,6 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
 import Container from '@mui/material/Container';
-import Divider from '@mui/material/Divider';
 import Grid from '@mui/material/Grid';
 import Select, { SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
@@ -31,17 +30,34 @@ import {
 } from './generator';
 import {
   buildChallengeSpec,
-  parseWorkshopSpec,
   type ChallengeSpec,
 } from './domain/challenge-spec';
 import {
   validateChallengeSpec,
-  checkStaticContradictions,
+  validateStageExamples,
+  validateContractExamplesConsistency,
   type ValidationErrorCategory,
 } from './domain/challenge-validator';
 import {
   sanitizeRunnableCode,
 } from './domain/code-utils';
+import {
+  parseStageAProblemPayload,
+  parseStageBContractPayload,
+  parseStageCExamplesPayload,
+  type StageContractPayload,
+  type StageProblemPayload,
+} from './domain/stage-pipeline';
+import {
+  buildStageLocks,
+  stageLocksForContractEdit,
+  stageLocksForExamplesEdit,
+  stageLocksForProblemEdit,
+  withContractLocked,
+  withExamplesLocked,
+  withImplementationLocked,
+  withProblemLocked,
+} from './domain/stage-locks';
 import { dedupeHints, normalizeHintText } from './domain/hints';
 import {
   buildTestsFromReferenceSolution,
@@ -54,10 +70,12 @@ import type { ProblemTestCase } from './domain/types';
 import { requestCompletionText } from './llm/completion';
 import {
   buildImplementationMessages,
+  buildStageAProblemMessages,
+  buildStageBContractMessages,
+  buildStageCExamplesMessages,
   buildAnswerMessages,
   buildHintMessages,
   buildTestGenerationMessages,
-  buildWorkshopMessages,
 } from './llm/prompts';
 import type { LlmMessage } from './llm/types';
 import type { WebLLMEngine } from './llm/types';
@@ -70,7 +88,6 @@ const targetHintCount = 5;
 const minimumTestCount = 4;
 const maxGenerationAttempts = 4;
 const maxValidationAttempts = 3;
-const workshopMaxTokens = 2000;
 const implementationMaxTokens = 2000;
 
 type ImplementationPayload = {
@@ -220,6 +237,31 @@ function cleanHintCandidate(text: string) {
     .trim();
 }
 
+function deriveEdgeCasesFromExamples(examples: ChallengeSpec['examples']) {
+  if (!examples.length) {
+    return [
+      'Handle minimal valid input without throwing.',
+      'Return deterministic output for repeated runs.',
+      'Avoid mutating the caller-provided input.',
+    ];
+  }
+
+  const sortedBySerializedSize = [...examples].sort((a, b) => {
+    const aSize = JSON.stringify(a.input).length;
+    const bSize = JSON.stringify(b.input).length;
+    return aSize - bSize;
+  });
+
+  const smallestExample = sortedBySerializedSize[0];
+  const largestExample = sortedBySerializedSize[sortedBySerializedSize.length - 1];
+
+  return [
+    `Handle minimal shapes similar to ${JSON.stringify(smallestExample.input)}.`,
+    `Handle upper-bound shapes similar to ${JSON.stringify(largestExample.input)}.`,
+    'Return deterministic output for structurally similar unseen inputs.',
+  ];
+}
+
 function isPromptEchoHint(text: string) {
   const normalized = text.toLowerCase().replace(/\s+/g, ' ').trim();
   if (!normalized) {
@@ -361,6 +403,14 @@ export default function AlgoLensDemo() {
     validationTelemetry,
     qualityRejectionCount,
     specFreezeFailureCount,
+    stageLocks,
+    stageProblemDraft,
+    stageContractDraft,
+    stageOutputContractDraft,
+    stageConstraintsDraft,
+    stageExamplesDraft,
+    stageError,
+    stageNotice,
   } = state;
 
   const setTopic = (value: string) => {
@@ -411,6 +461,19 @@ export default function AlgoLensDemo() {
   );
   const setWorkshopInput = (value: string) => setValue('workshopInput', value);
   const setWorkshopError = (value: string) => setValue('workshopError', value);
+
+  const resetStagePipelineState = React.useCallback(() => {
+    patchValues({
+      stageLocks: buildStageLocks(),
+      stageProblemDraft: null,
+      stageContractDraft: null,
+      stageOutputContractDraft: null,
+      stageConstraintsDraft: [],
+      stageExamplesDraft: [],
+      stageError: '',
+      stageNotice: '',
+    });
+  }, [patchValues]);
   const incrementValidationTelemetry = React.useCallback(
     (category: ValidationErrorCategory) => {
       updateValue('validationTelemetry', (previous) => {
@@ -530,6 +593,14 @@ export default function AlgoLensDemo() {
       workshopStatus: 'idle',
       workshopError: '',
       workshopSpecDraft: null,
+      stageLocks: buildStageLocks(),
+      stageProblemDraft: null,
+      stageContractDraft: null,
+      stageOutputContractDraft: null,
+      stageConstraintsDraft: [],
+      stageExamplesDraft: [],
+      stageError: '',
+      stageNotice: '',
     });
   };
 
@@ -539,168 +610,158 @@ export default function AlgoLensDemo() {
       return;
     }
 
-    const sendMessage = async (messageContent: string) => {
-      if (!engineRef.current) {
-        setWorkshopError('Load the local model before using workshop chat.');
-        return;
-      }
-
-      const nextHistory: LlmMessage[] = [
-        ...workshopChat,
-        {
-          role: 'user',
-          content: messageContent,
-        },
-      ];
-
-      patchValues({
-        workshopChat: nextHistory,
-        workshopInput: '',
-        workshopStatus: 'generating',
-        workshopError: '',
-        workflowPhase: 'workshop',
-        generateStatus: 'idle',
-        error: '',
-      });
-
-      try {
-        const assistantText = (
-          await requestCompletionText(engineRef.current, {
-            messages: buildWorkshopMessages(nextHistory),
-            temperature: 0.5,
-            maxTokens: workshopMaxTokens,
-          })
-        ).trim();
-
-        const updatedHistory: LlmMessage[] = [
-          ...nextHistory,
-          {
-            role: 'assistant',
-            content: assistantText,
-          },
-        ];
-
-        const parsedSpec = parseWorkshopSpec(
-          assistantText,
-          selectedAlgorithm.id,
-          difficulty,
-        );
-
-        patchValues({
-          workshopChat: updatedHistory,
-          workshopStatus: 'idle',
-          workshopSpecDraft: parsedSpec ?? workshopSpecDraft,
-        });
-
-        if (parsedSpec) {
-          appendLog('Workshop produced a structured spec draft.');
-        }
-      } catch (caught) {
-        const message =
-          caught instanceof Error
-            ? caught.message
-            : 'Workshop chat request failed.';
-        patchValues({
-          workshopStatus: 'error',
-          workshopError: message,
-        });
-        appendLog(`Workshop failed: ${message}`);
-      }
-    };
-
-    await sendMessage(trimmedInput);
-  };
-
-  const seedWorkshopDefaults = async () => {
     if (!engineRef.current) {
-      setWorkshopError('Load the local model before clicking Get Started.');
+      setWorkshopError('Load the local model before using the Algo-Assistant.');
       return;
     }
-
-    const trimmedTopic = topic.trim();
-    if (!trimmedTopic) {
-      setWorkshopError('Enter a theme or topic before clicking Get Started.');
-      return;
-    }
-
-    const defaultTopic = trimmedTopic;
-    const seedPrompt = `Act as an expert technical curriculum designer and generate a creative default coding challenge spec.
-Instructions:
-- Deeply weave our chosen theme/topic ("${defaultTopic}") into the challenge title, scenario, description, and examples.
-- Use the algorithm pattern "${selectedAlgorithm.id}" with "${difficulty}" difficulty.
-- Requirement: solveChallenge(input) accepts EXACTLY ONE parameter. If the algorithm needs multiple values (like an array and a constraint limit, a target sum, a count k, or a threshold, etc.), pack them inside a single input object (e.g., input: { playlist: [180, 240, 150], maxDuration: 400 }) instead of a bare array. Never reference undefined free variables in the challenge rules.
-- Keep examples extremely small, lightweight, and concise. Any array in input or output must contain NO MORE than 3 to 6 primitive elements, and never repeat elements or keys endlessly (to avoid token truncation).
-- Output EXACTLY ONE JSON block wrapped in \`\`\`json ... \`\`\` with the custom challenge details. Avoid markdown texts other than the JSON block so the small local LLM doesn't fail parsing.`;
 
     const nextHistory: LlmMessage[] = [
       ...workshopChat,
       {
         role: 'user',
-        content: seedPrompt,
+        content: trimmedInput,
       },
     ];
 
     patchValues({
       workshopChat: nextHistory,
+      workshopInput: '',
       workshopStatus: 'generating',
       workshopError: '',
-      workflowPhase: 'workshop',
-      generateStatus: 'idle',
-      error: '',
+      stageError: '',
     });
 
     try {
-      const assistantText = (
-        await requestCompletionText(engineRef.current, {
-          messages: buildWorkshopMessages(nextHistory),
-          temperature: 0.5,
-          maxTokens: workshopMaxTokens,
-        })
-      ).trim();
+      if (workflowPhase === 'workshop-problem' && stageProblemDraft) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageAProblemMessages({
+            topic: topic.trim() || 'general',
+            algorithmLabel: selectedAlgorithm.label,
+            difficulty,
+            workshopContext: `${stageProblemDraft.problemStatement}\nUser feedback: ${trimmedInput}`,
+          }),
+          temperature: 0.35,
+          maxTokens: 420,
+        });
 
-      const updatedHistory: LlmMessage[] = [
-        ...nextHistory,
-        {
-          role: 'assistant',
-          content: assistantText,
-        },
-      ];
+        const parsed = parseStageAProblemPayload(response);
+        if (!parsed) {
+          throw new Error('Could not revise problem statement. Try a more specific request.');
+        }
 
-      const parsedSpec = parseWorkshopSpec(
-        assistantText,
-        selectedAlgorithm.id,
-        difficulty,
-      );
+        patchValues({
+          stageProblemDraft: parsed,
+          workshopStatus: 'idle',
+          stageNotice: 'Problem statement revised.',
+          workshopChat: [
+            ...nextHistory,
+            { role: 'assistant', content: `Updated problem statement: ${parsed.title}` },
+          ],
+        });
+        return;
+      }
+
+      if (workflowPhase === 'workshop-contract' && stageProblemDraft) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageBContractMessages({
+            title: stageProblemDraft.title,
+            problemStatement: `${stageProblemDraft.problemStatement}\nUser feedback: ${trimmedInput}`,
+          }),
+          temperature: 0.2,
+          maxTokens: 320,
+        });
+
+        const parsed = parseStageBContractPayload(response);
+        if (!parsed) {
+          throw new Error('Could not revise contract. Try clarifying the expected input/output shape.');
+        }
+
+        patchValues({
+          stageContractDraft: parsed.inputContract,
+          stageOutputContractDraft: parsed.outputContract,
+          stageConstraintsDraft: parsed.constraints,
+          workshopStatus: 'idle',
+          stageNotice: 'Input/output contract revised.',
+          workshopChat: [
+            ...nextHistory,
+            {
+              role: 'assistant',
+              content: `Updated contract: input ${parsed.inputContract.type}, output ${parsed.outputContract.type}.`,
+            },
+          ],
+        });
+        return;
+      }
+
+      if (
+        workflowPhase === 'workshop-examples' &&
+        stageProblemDraft &&
+        stageContractDraft &&
+        stageOutputContractDraft
+      ) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageCExamplesMessages({
+            title: stageProblemDraft.title,
+            problemStatement: `${stageProblemDraft.problemStatement}\nUser feedback: ${trimmedInput}`,
+            inputContractType: stageContractDraft.type,
+            inputContractShapeDescription: stageContractDraft.shapeDescription,
+            outputContractType: stageOutputContractDraft.type,
+            outputContractShapeDescription: stageOutputContractDraft.shapeDescription,
+          }),
+          temperature: 0.2,
+          maxTokens: 360,
+        });
+
+        const parsed = parseStageCExamplesPayload(response);
+        if (!parsed) {
+          throw new Error('Could not revise examples. Ask for smaller or more deterministic cases.');
+        }
+
+        patchValues({
+          stageExamplesDraft: parsed,
+          workshopStatus: 'idle',
+          stageNotice: 'Example set revised.',
+          workshopChat: [
+            ...nextHistory,
+            { role: 'assistant', content: `Updated ${parsed.length} example cases for review.` },
+          ],
+        });
+        return;
+      }
 
       patchValues({
-        workshopChat: updatedHistory,
         workshopStatus: 'idle',
-        workshopSpecDraft: parsedSpec ?? workshopSpecDraft,
+        workshopChat: [
+          ...nextHistory,
+          {
+            role: 'assistant',
+            content:
+              'Set your topic, algorithm, and difficulty, then click Get Started to generate the problem statement.',
+          },
+        ],
       });
-
-      if (parsedSpec) {
-        appendLog('Seeded workshop defaults and produced structured spec draft.');
-      }
     } catch (caught) {
       const message =
-        caught instanceof Error
-          ? caught.message
-          : 'Workshop chat request failed.';
+        caught instanceof Error ? caught.message : 'Assistant refinement failed.';
       patchValues({
         workshopStatus: 'error',
         workshopError: message,
+        stageError: message,
       });
-      appendLog(`Workshop failed: ${message}`);
+      appendLog(`Assistant refinement failed: ${message}`);
     }
   };
 
   const returnToWorkshop = () => {
+    resetStagePipelineState();
     patchValues({
       workflowPhase: 'workshop',
       generateStatus: 'idle',
       error: '',
       validationCategory: '',
       validationMessage: '',
+      stageError: '',
+      stageNotice: '',
     });
   };
 
@@ -832,7 +893,7 @@ Instructions:
       }
 
       patchValues({
-        workflowPhase: 'ide-ready',
+        workflowPhase: 'implementation-review',
         frozenSpec: spec,
         validationCategory: '',
         validationMessage: '',
@@ -852,27 +913,386 @@ Instructions:
   };
 
   const startChallengeFromWorkshop = async () => {
-    if (!workshopSpecDraft) {
-      setWorkshopError(
-        'Workshop needs a valid JSON spec draft before starting the challenge.',
-      );
+    if (!topic.trim()) {
+      setWorkshopError('Enter a topic or theme before clicking Get Started.');
       return;
     }
 
-    const contradiction = checkStaticContradictions(workshopSpecDraft.examples);
-    if (contradiction) {
-      setWorkshopError(
-        `Cannot start challenge: ${contradiction}`,
-      );
+    if (!engineRef.current) {
+      setWorkshopError('Load the local model before starting staged generation.');
+      return;
+    }
+
+    resetStagePipelineState();
+    patchValues({
+      workflowPhase: 'workshop-problem',
+      workshopError: '',
+      stageError: '',
+      stageNotice: '',
+      frozenSpec: null,
+      problem: null,
+    });
+
+    try {
+      setGenerateStatus('generating');
+      const retryNotes = [
+        '',
+        'Previous output did not strictly follow the TITLE / PROBLEM_STATEMENT / EDGE_CASES format. Fix formatting and keep it concise.',
+        'Previous output still failed formatting checks. Return only the required headings and plain text content.',
+      ];
+
+      let parsedStageProblem: StageProblemPayload | null = null;
+
+      for (let attempt = 0; attempt < retryNotes.length; attempt += 1) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageAProblemMessages({
+            topic: topic.trim() || 'general',
+            algorithmLabel: selectedAlgorithm.label,
+            difficulty,
+            workshopContext:
+              workshopChat.slice(-3).map((entry) => entry.content).join('\n'),
+            retryNote: retryNotes[attempt],
+          }),
+          temperature: 0.4,
+          maxTokens: 420,
+        });
+
+        parsedStageProblem = parseStageAProblemPayload(response);
+        if (parsedStageProblem) {
+          appendLog(`Stage A accepted on attempt ${attempt + 1}.`);
+          break;
+        }
+      }
+
+      const stageProblem =
+        parsedStageProblem ?? {
+          title: `${topic.trim()} ${selectedAlgorithm.label} challenge`,
+          problemStatement: `Design a ${difficulty} ${selectedAlgorithm.label} challenge themed around ${topic.trim()}.`,
+        };
+
+      patchValues({
+        stageProblemDraft: stageProblem,
+        workflowPhase: 'workshop-problem',
+        stageError: '',
+        stageNotice: parsedStageProblem
+          ? 'Stage A accepted. Problem statement draft is ready to lock.'
+          : 'Stage A used workshop fallback content. Review before locking.',
+      });
+      if (!parsedStageProblem) {
+        appendLog('Stage A response was weak; fell back to workshop spec narrative.');
+      }
+      appendLog('Stage A complete. Review and lock problem statement.');
+      setGenerateStatus('idle');
+    } catch (caught) {
+      const message =
+        caught instanceof Error ? caught.message : 'Stage A generation failed.';
+      setGenerateStatus('error');
+      setError(message);
+      patchValues({
+        workflowPhase: 'workshop-problem',
+        stageError: message,
+        stageNotice: '',
+      });
+      appendLog(`Stage A failed: ${message}`);
+    }
+  };
+
+  const lockStageProblem = async () => {
+    if (!stageProblemDraft || !engineRef.current) {
       return;
     }
 
     patchValues({
-      frozenSpec: workshopSpecDraft,
+      stageLocks: withProblemLocked(stageLocks),
+      workflowPhase: 'workshop-contract',
+      stageError: '',
+      stageNotice: '',
+    });
+
+    try {
+      setGenerateStatus('generating');
+      const retryNotes = [
+        '',
+        'Previous contract JSON was invalid or incomplete. Return only strict JSON with inputContract, outputContract, and 2-4 constraints.',
+        'Previous contract still failed parsing. Keep JSON tiny and valid.',
+      ];
+
+      let parsedContractPayload: StageContractPayload | null = null;
+
+      for (let attempt = 0; attempt < retryNotes.length; attempt += 1) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageBContractMessages({
+            title: stageProblemDraft.title,
+            problemStatement: stageProblemDraft.problemStatement,
+            retryNote: retryNotes[attempt],
+          }),
+          temperature: 0.2,
+          maxTokens: 320,
+        });
+
+        parsedContractPayload = parseStageBContractPayload(response);
+        if (parsedContractPayload) {
+          appendLog(`Stage B accepted on attempt ${attempt + 1}.`);
+          break;
+        }
+      }
+
+      const contractPayload =
+        parsedContractPayload ?? null;
+
+      if (!contractPayload) {
+        throw new Error('Stage B failed to produce a valid contract payload.');
+      }
+
+      patchValues({
+        stageContractDraft: contractPayload.inputContract,
+        stageOutputContractDraft: contractPayload.outputContract,
+        stageConstraintsDraft: contractPayload.constraints,
+        workflowPhase: 'workshop-contract',
+        stageError: '',
+        stageNotice: parsedContractPayload
+          ? 'Stage B accepted. Contract draft is ready to lock.'
+          : 'Stage B used workshop fallback contract. Review before locking.',
+      });
+      if (!parsedContractPayload) {
+        appendLog('Stage B response was weak; fell back to workshop input contract.');
+      }
+      appendLog('Stage B complete. Review and lock input/output contract.');
+      setGenerateStatus('idle');
+    } catch (caught) {
+      const message =
+        caught instanceof Error ? caught.message : 'Stage B generation failed.';
+      setGenerateStatus('error');
+      setError(message);
+      patchValues({
+        workflowPhase: 'workshop-contract',
+        stageError: message,
+        stageNotice: '',
+      });
+      appendLog(`Stage B failed: ${message}`);
+    }
+  };
+
+  const lockStageContract = async () => {
+    if (
+      !stageProblemDraft ||
+      !stageContractDraft ||
+      !stageOutputContractDraft ||
+      !engineRef.current
+    ) {
+      return;
+    }
+
+    patchValues({
+      stageLocks: withContractLocked(stageLocks),
+      workflowPhase: 'workshop-examples',
+      stageError: '',
+      stageNotice: '',
+    });
+
+    try {
+      setGenerateStatus('generating');
+      const retryNotes = [
+        '',
+        'Previous examples were malformed or low-quality. Return a strict JSON array with 3-4 deterministic, unique input/output examples.',
+        'Previous examples still failed checks. Keep array lengths tiny and outputs deterministic.',
+      ];
+
+      let parsedExamplesPayload: ChallengeSpec['examples'] | null = null;
+
+      for (let attempt = 0; attempt < retryNotes.length; attempt += 1) {
+        const response = await requestCompletionText(engineRef.current, {
+          messages: buildStageCExamplesMessages({
+            title: stageProblemDraft.title,
+            problemStatement: stageProblemDraft.problemStatement,
+            inputContractType: stageContractDraft.type,
+            inputContractShapeDescription: stageContractDraft.shapeDescription,
+            outputContractType: stageOutputContractDraft.type,
+            outputContractShapeDescription: stageOutputContractDraft.shapeDescription,
+            retryNote: retryNotes[attempt],
+          }),
+          temperature: 0.2,
+          maxTokens: 360,
+        });
+
+        const candidateExamples = parseStageCExamplesPayload(response);
+        if (!candidateExamples) {
+          continue;
+        }
+
+        const stageExamplesError = validateStageExamples(candidateExamples, {
+          minExamples: 3,
+          maxExamples: 4,
+        });
+        if (stageExamplesError) {
+          appendLog(
+            `Stage C example-set error on attempt ${attempt + 1}: ${stageExamplesError}`,
+          );
+          continue;
+        }
+
+        const contractConsistencyError = validateContractExamplesConsistency(
+          stageContractDraft,
+          stageOutputContractDraft,
+          candidateExamples,
+        );
+        if (contractConsistencyError) {
+          appendLog(
+            `Stage C contract mismatch on attempt ${attempt + 1}: ${contractConsistencyError}`,
+          );
+          continue;
+        }
+
+        parsedExamplesPayload = candidateExamples;
+        appendLog(`Stage C accepted on attempt ${attempt + 1}.`);
+        break;
+      }
+
+      const examplesPayload =
+        parsedExamplesPayload ?? null;
+
+      if (!examplesPayload) {
+        throw new Error('Stage C failed to produce deterministic examples.');
+      }
+
+      patchValues({
+        stageExamplesDraft: examplesPayload,
+        workflowPhase: 'workshop-examples',
+        stageError: '',
+        stageNotice: parsedExamplesPayload
+          ? 'Stage C accepted. Examples are ready to lock.'
+          : 'Stage C used workshop fallback examples. Review before locking.',
+      });
+      if (!parsedExamplesPayload) {
+        appendLog('Stage C response was weak; fell back to workshop examples.');
+      }
+      appendLog('Stage C complete. Review and lock deterministic examples.');
+      setGenerateStatus('idle');
+    } catch (caught) {
+      const message =
+        caught instanceof Error ? caught.message : 'Stage C generation failed.';
+      setGenerateStatus('error');
+      setError(message);
+      patchValues({
+        workflowPhase: 'workshop-examples',
+        stageError: message,
+        stageNotice: '',
+      });
+      appendLog(`Stage C failed: ${message}`);
+    }
+  };
+
+  const lockStageExamples = async () => {
+    if (
+      !stageProblemDraft ||
+      !stageContractDraft ||
+      !stageOutputContractDraft ||
+      stageExamplesDraft.length === 0
+    ) {
+      return;
+    }
+
+    const stageExamplesError = validateStageExamples(stageExamplesDraft, {
+      minExamples: 3,
+      maxExamples: 4,
+    });
+    if (stageExamplesError) {
+      setWorkshopError(`Cannot lock examples: ${stageExamplesError}`);
+      patchValues({ stageError: stageExamplesError, stageNotice: '' });
+      return;
+    }
+
+    const contractConsistencyError = validateContractExamplesConsistency(
+      stageContractDraft,
+      stageOutputContractDraft,
+      stageExamplesDraft,
+    );
+    if (contractConsistencyError) {
+      setWorkshopError(`Cannot lock examples: ${contractConsistencyError}`);
+      patchValues({ stageError: contractConsistencyError, stageNotice: '' });
+      return;
+    }
+
+    patchValues({
+      stageLocks: withExamplesLocked(stageLocks),
       workflowPhase: 'spec-freeze',
       workshopError: '',
+      stageError: '',
+      stageNotice: 'Stage C locked. Generating implementation from frozen spec.',
     });
-    await generateProblemFromSpec(workshopSpecDraft);
+
+    const finalSpec: ChallengeSpec = {
+      version: '2026.1',
+      title: stageProblemDraft.title,
+      problemStatement: stageProblemDraft.problemStatement,
+      algorithmPattern: selectedAlgorithm.id,
+      difficulty,
+      inputContract: stageContractDraft,
+      outputContract: stageOutputContractDraft,
+      examples: stageExamplesDraft,
+      constraints: stageConstraintsDraft.length
+        ? stageConstraintsDraft
+        : ['Implement solveChallenge(input) with a single input argument.'],
+      edgeCases: deriveEdgeCasesFromExamples(stageExamplesDraft),
+    };
+
+    await generateProblemFromSpec(finalSpec);
+  };
+
+  const lockImplementationReview = () => {
+    patchValues({
+      stageLocks: withImplementationLocked(stageLocks),
+      workflowPhase: 'ide-ready',
+      stageNotice: 'All locks complete. IDE unlocked.',
+    });
+    appendLog('Implementation locked. IDE is now unlocked.');
+  };
+
+  const editBackToProblemStage = () => {
+    patchValues({
+      stageLocks: stageLocksForProblemEdit(),
+      stageContractDraft: null,
+      stageOutputContractDraft: null,
+      stageConstraintsDraft: [],
+      stageExamplesDraft: [],
+      workflowPhase: 'workshop-problem',
+      validationCategory: '',
+      validationMessage: '',
+      frozenSpec: null,
+      problem: null,
+      stageError: '',
+      stageNotice: '',
+    });
+    appendLog('Moved back to Stage A. Downstream locks were reset.');
+  };
+
+  const editBackToContractStage = () => {
+    patchValues({
+      stageLocks: stageLocksForContractEdit(),
+      stageExamplesDraft: [],
+      workflowPhase: 'workshop-contract',
+      validationCategory: '',
+      validationMessage: '',
+      frozenSpec: null,
+      problem: null,
+      stageError: '',
+      stageNotice: '',
+    });
+    appendLog('Moved back to Stage B. Example and implementation locks were reset.');
+  };
+
+  const editBackToExamplesStage = () => {
+    patchValues({
+      stageLocks: stageLocksForExamplesEdit(),
+      workflowPhase: 'workshop-examples',
+      validationCategory: '',
+      validationMessage: '',
+      frozenSpec: null,
+      problem: null,
+      stageError: '',
+      stageNotice: '',
+    });
+    appendLog('Moved back to Stage C. Implementation lock was reset.');
   };
 
   const generateProblem = async () => {
@@ -1317,117 +1737,112 @@ Instructions:
           AlgoLens loads a small WebLLM model in the browser, then generates
           fresh algorithm practice prompts on the user&apos;s device. There is
           no backend endpoint, no secret key, and no metered LLM API behind the
-          form.
+          form. If WebGPU is unavailable, AlgoLens keeps everything local and
+          simply prevents model-driven challenge generation.
         </Typography>
       </Box>
 
       <Grid container spacing={3.5} alignItems="stretch">
         <AlgoLensControlCard
           modelId={modelId}
-          workshopSpecReady={Boolean(workshopSpecDraft)}
           isBusy={isBusy}
           loadStatus={loadStatus}
           workflowPhase={workflowPhase}
+          stageLocks={stageLocks}
           progressValue={progressValue}
           progressText={progressText}
           error={error}
-          validationAttempts={validationAttempts}
-          validationCategory={validationCategory}
-          validationMessage={validationMessage}
-          maxGenerationAttempts={maxGenerationAttempts}
-          maxValidationAttempts={maxValidationAttempts}
-          validationTelemetry={validationTelemetry}
-          qualityRejectionCount={qualityRejectionCount}
-          specFreezeFailureCount={specFreezeFailureCount}
           diagnostics={diagnostics}
           runtimeLog={runtimeLog}
           onModelChange={handleModelChange}
           onLoadModel={loadModel}
         />
 
-        <AlgoLensProblemPane
-          generateStatus={generateStatus}
-          problem={problem}
-          canGenerate={canGenerate}
-          algorithmId={algorithmId}
-          difficulty={difficulty}
-          selectedAlgorithm={selectedAlgorithm}
-          topic={topic}
-          targetHintCount={targetHintCount}
-          visibleHintCount={visibleHintCount}
-          hintStatus={hintStatus}
-          hasReachedHintLimit={hasUnlockedWalkthrough}
-          hasSolvedProblem={hasSolvedProblem}
-          answerStatus={answerStatus}
-          hasAnswer={hasAnswer}
-          allHints={allHints}
-          answerText={answerText}
-          testsStatus={testsStatus}
-          testsError={testsError}
-          testCases={testCases}
-          solutionCode={solutionCode}
-          generationDiagnostics={generationDiagnostics}
-          generationAttempts={generationAttempts}
-          workflowPhase={workflowPhase}
-          frozenSpec={frozenSpec}
-          validationCategory={validationCategory}
-          validationAttempts={validationAttempts}
-          validationTelemetry={validationTelemetry}
-          qualityRejectionCount={qualityRejectionCount}
-          specFreezeFailureCount={specFreezeFailureCount}
-          validationMessage={validationMessage}
-          workshopChat={workshopChat}
-          workshopInput={workshopInput}
-          workshopStatus={workshopStatus}
-          workshopError={workshopError}
-          workshopSpecDraft={workshopSpecDraft}
-          onWorkshopInputChange={setWorkshopInput}
-          onWorkshopSendMessage={sendWorkshopMessage}
-          onWorkshopSeedDefaults={seedWorkshopDefaults}
-          onWorkshopStartChallenge={startChallengeFromWorkshop}
-          onTopicChange={setTopic}
-          onAlgorithmChange={handleAlgorithmChange}
-          onDifficultyChange={handleDifficultyChange}
-          onReturnToWorkshop={returnToWorkshop}
-          onShowNextHint={showNextHint}
-          onShowAnswer={showAnswer}
-          onRetryTests={retryTests}
-          onSolutionCodeChange={setUserSolutionCode}
-          onTestRunComplete={handleTestRunComplete}
-        />
+        {loadStatus !== 'ready' ? (
+          <Grid item xs={12} md={8}>
+            <Card variant="outlined" sx={{ minHeight: 340 }}>
+              <CardContent>
+                <Stack spacing={1.25}>
+                  <Typography variant="h5" component="h2">
+                    Load a Local Model to Continue
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Select a model in the left panel, then click Load local model.
+                    Once WebLLM is ready, AlgoLens will unlock staged workshop
+                    authoring and the IDE flow.
+                  </Typography>
+                </Stack>
+              </CardContent>
+            </Card>
+          </Grid>
+        ) : (
+          <AlgoLensProblemPane
+            generateStatus={generateStatus}
+            problem={problem}
+            canGenerate={canGenerate}
+            algorithmId={algorithmId}
+            difficulty={difficulty}
+            selectedAlgorithm={selectedAlgorithm}
+            topic={topic}
+            targetHintCount={targetHintCount}
+            visibleHintCount={visibleHintCount}
+            hintStatus={hintStatus}
+            hasReachedHintLimit={hasUnlockedWalkthrough}
+            hasSolvedProblem={hasSolvedProblem}
+            answerStatus={answerStatus}
+            hasAnswer={hasAnswer}
+            allHints={allHints}
+            answerText={answerText}
+            testsStatus={testsStatus}
+            testsError={testsError}
+            testCases={testCases}
+            solutionCode={solutionCode}
+            generationDiagnostics={generationDiagnostics}
+            generationAttempts={generationAttempts}
+            workflowPhase={workflowPhase}
+            frozenSpec={frozenSpec}
+            validationCategory={validationCategory}
+            validationAttempts={validationAttempts}
+            validationTelemetry={validationTelemetry}
+            qualityRejectionCount={qualityRejectionCount}
+            specFreezeFailureCount={specFreezeFailureCount}
+            validationMessage={validationMessage}
+            workshopChat={workshopChat}
+            workshopInput={workshopInput}
+            workshopStatus={workshopStatus}
+            workshopError={workshopError}
+            stageError={stageError}
+            stageNotice={stageNotice}
+            stageProblemDraft={stageProblemDraft}
+            stageContractDraft={stageContractDraft}
+            stageOutputContractDraft={stageOutputContractDraft}
+            stageExamplesDraft={stageExamplesDraft}
+            stageLocks={stageLocks}
+            onWorkshopInputChange={setWorkshopInput}
+            onWorkshopSendMessage={sendWorkshopMessage}
+            onWorkshopStartChallenge={startChallengeFromWorkshop}
+            onLockStageProblem={lockStageProblem}
+            onLockStageContract={lockStageContract}
+            onLockStageExamples={lockStageExamples}
+            onLockImplementationReview={lockImplementationReview}
+            onRetryStageProblem={startChallengeFromWorkshop}
+            onRetryStageContract={lockStageProblem}
+            onRetryStageExamples={lockStageContract}
+            onEditBackToProblemStage={editBackToProblemStage}
+            onEditBackToContractStage={editBackToContractStage}
+            onEditBackToExamplesStage={editBackToExamplesStage}
+            onTopicChange={setTopic}
+            onAlgorithmChange={handleAlgorithmChange}
+            onDifficultyChange={handleDifficultyChange}
+            onReturnToWorkshop={returnToWorkshop}
+            onShowNextHint={showNextHint}
+            onShowAnswer={showAnswer}
+            onRetryTests={retryTests}
+            onSolutionCodeChange={setUserSolutionCode}
+            onTestRunComplete={handleTestRunComplete}
+          />
+        )}
       </Grid>
-
-      <Divider sx={{ my: { xs: 5, md: 7 } }} />
-
-      <Card variant="outlined">
-        <CardContent sx={{ p: { xs: 2.5, sm: 3 } }}>
-          <Stack
-            direction="row"
-            spacing={1}
-            flexWrap="wrap"
-            useFlexGap
-            sx={{ mb: 1.5 }}
-          >
-            <Chip label="Architecture" color="secondary" size="small" />
-            <Chip label="Graceful fallback" size="small" />
-            <Chip label="Static hosting safe" size="small" />
-          </Stack>
-          <Typography variant="h4" component="h2" gutterBottom>
-            Local-first generation
-          </Typography>
-          <Typography
-            variant="body1"
-            color="text.secondary"
-            sx={{ maxWidth: 900 }}
-          >
-            WebLLM downloads model assets to the browser cache and runs
-            inference with WebGPU. If a browser cannot support WebGPU or the
-            model load fails, AlgoLens does not call a backend replacement. It
-            simply explains the limitation and keeps the page usable without
-            transmitting prompts, secrets, or user interests off-device.
-          </Typography>
-        </CardContent>
-      </Card>
     </Container>
   );
 }

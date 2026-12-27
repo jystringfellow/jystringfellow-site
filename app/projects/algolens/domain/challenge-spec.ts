@@ -3,6 +3,13 @@ import type { GeneratedProblem } from '../generator';
 
 export type ChallengeSpecVersion = '2026.1';
 export type InputContractType = 'array' | 'object' | 'string' | 'number' | 'json';
+export type OutputContractType =
+  | 'array'
+  | 'object'
+  | 'string'
+  | 'number'
+  | 'boolean'
+  | 'json';
 
 export type ChallengeExample = {
   input: unknown;
@@ -19,6 +26,10 @@ export type ChallengeSpec = {
     type: InputContractType;
     shapeDescription: string;
   };
+  outputContract: {
+    type: OutputContractType;
+    shapeDescription: string;
+  };
   examples: ChallengeExample[];
   constraints: string[];
   edgeCases: string[];
@@ -29,6 +40,15 @@ const validInputContractTypes: InputContractType[] = [
   'object',
   'string',
   'number',
+  'json',
+];
+
+const validOutputContractTypes: OutputContractType[] = [
+  'array',
+  'object',
+  'string',
+  'number',
+  'boolean',
   'json',
 ];
 
@@ -94,6 +114,15 @@ function normalizeInputContractType(value: unknown): InputContractType {
   const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
   if (validInputContractTypes.includes(text as InputContractType)) {
     return text as InputContractType;
+  }
+
+  return 'json';
+}
+
+function normalizeOutputContractType(value: unknown): OutputContractType {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (validOutputContractTypes.includes(text as OutputContractType)) {
+    return text as OutputContractType;
   }
 
   return 'json';
@@ -206,6 +235,42 @@ function inferInputContractType(examples: ChallengeExample[]): InputContractType
   return 'json';
 }
 
+function inferOutputContractType(examples: ChallengeExample[]): OutputContractType {
+  const outputs = examples.map((example) => example.output);
+  if (outputs.length === 0) {
+    return 'json';
+  }
+
+  const allArrays = outputs.every((value) => Array.isArray(value));
+  if (allArrays) {
+    return 'array';
+  }
+
+  const allObjects = outputs.every(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+  );
+  if (allObjects) {
+    return 'object';
+  }
+
+  const allStrings = outputs.every((value) => typeof value === 'string');
+  if (allStrings) {
+    return 'string';
+  }
+
+  const allNumbers = outputs.every((value) => typeof value === 'number');
+  if (allNumbers) {
+    return 'number';
+  }
+
+  const allBooleans = outputs.every((value) => typeof value === 'boolean');
+  if (allBooleans) {
+    return 'boolean';
+  }
+
+  return 'json';
+}
+
 function extractEdgeCaseHints(problemStatement: string) {
   const hints: string[] = [];
   const normalized = problemStatement.toLowerCase();
@@ -248,7 +313,9 @@ export function buildChallengeSpec(
   }
 
   const firstInput = parsedExamples[0]?.input;
+  const firstOutput = parsedExamples[0]?.output;
   const inferredContractType = inferInputContractType(parsedExamples);
+  const inferredOutputType = inferOutputContractType(parsedExamples);
 
   return {
     version: '2026.1',
@@ -259,6 +326,10 @@ export function buildChallengeSpec(
     inputContract: {
       type: inferredContractType,
       shapeDescription: `Single input argument shape: ${describeValueShape(firstInput)}`,
+    },
+    outputContract: {
+      type: inferredOutputType,
+      shapeDescription: `Expected output shape: ${describeValueShape(firstOutput)}`,
     },
     examples: parsedExamples,
     constraints: [
@@ -422,6 +493,10 @@ function parseWorkshopSpecFromMarkdownFallback(
       type: inferInputContractType(examples),
       shapeDescription: `Single input argument shape: ${describeValueShape(examples[0].input)}`,
     },
+    outputContract: {
+      type: inferOutputContractType(examples),
+      shapeDescription: `Expected output shape: ${describeValueShape(examples[0].output)}`,
+    },
     examples,
     constraints,
     edgeCases,
@@ -530,6 +605,37 @@ export function parseWorkshopSpec(
                 ? shapeDescriptionVal.trim()
                 : `Single input argument shape: ${describeValueShape(examples[0]?.input)}`;
 
+            const outputContractField = getAlternativeProperty(parsed, [
+              'outputContract',
+              'output_contract',
+              'output',
+            ]);
+            const outputContractTypeVal = outputContractField
+              ? getAlternativeProperty(outputContractField, [
+                  'type',
+                  'outputType',
+                  'output_type',
+                ])
+              : undefined;
+            const outputContractType = outputContractField
+              ? normalizeOutputContractType(outputContractTypeVal)
+              : inferOutputContractType(examples);
+
+            const outputShapeDescriptionVal = outputContractField
+              ? getAlternativeProperty(outputContractField, [
+                  'shapeDescription',
+                  'shape_description',
+                  'shape',
+                  'description',
+                  'desc',
+                ])
+              : undefined;
+            const outputShapeDescription =
+              typeof outputShapeDescriptionVal === 'string' &&
+              outputShapeDescriptionVal.trim().length > 0
+                ? outputShapeDescriptionVal.trim()
+                : `Expected output shape: ${describeValueShape(examples[0]?.output)}`;
+
             const constraintsField = getAlternativeProperty(parsed, [
               'constraints',
               'constraint_rules',
@@ -556,6 +662,10 @@ export function parseWorkshopSpec(
               inputContract: {
                 type: inputContractType,
                 shapeDescription,
+              },
+              outputContract: {
+                type: outputContractType,
+                shapeDescription: outputShapeDescription,
               },
               examples,
               constraints,

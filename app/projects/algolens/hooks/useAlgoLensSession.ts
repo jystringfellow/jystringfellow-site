@@ -1,6 +1,7 @@
 import React from 'react';
 import type { AlgorithmId, Difficulty } from '../algorithms';
 import type { ChallengeSpec } from '../domain/challenge-spec';
+import { buildStageLocks, type StageLocks } from '../domain/stage-locks';
 import type { ValidationErrorCategory } from '../domain/challenge-validator';
 import type { ProblemTestCase } from '../domain/types';
 import type { LlmMessage } from '../llm/types';
@@ -18,10 +19,19 @@ export type AnswerStatus = 'idle' | 'generating' | 'error';
 export type WorkshopStatus = 'idle' | 'generating' | 'error';
 export type WorkflowPhase =
   | 'workshop'
+  | 'workshop-problem'
+  | 'workshop-contract'
+  | 'workshop-examples'
   | 'spec-freeze'
   | 'validating'
+  | 'implementation-review'
   | 'ide-ready'
   | 'failed';
+
+export type StageProblemDraft = {
+  title: string;
+  problemStatement: string;
+};
 
 export type RuntimeDiagnostics = {
   webGpu: boolean;
@@ -84,6 +94,14 @@ export type AlgoLensSessionState = {
   validationTelemetry: ValidationTelemetry;
   qualityRejectionCount: number;
   specFreezeFailureCount: number;
+  stageLocks: StageLocks;
+  stageProblemDraft: StageProblemDraft | null;
+  stageContractDraft: ChallengeSpec['inputContract'] | null;
+  stageOutputContractDraft: ChallengeSpec['outputContract'] | null;
+  stageConstraintsDraft: string[];
+  stageExamplesDraft: ChallengeSpec['examples'];
+  stageError: string;
+  stageNotice: string;
 };
 
 const defaultDiagnostics: RuntimeDiagnostics = {
@@ -133,6 +151,14 @@ const initialState: AlgoLensSessionState = {
   validationTelemetry: defaultValidationTelemetry,
   qualityRejectionCount: 0,
   specFreezeFailureCount: 0,
+  stageLocks: buildStageLocks(),
+  stageProblemDraft: null,
+  stageContractDraft: null,
+  stageOutputContractDraft: null,
+  stageConstraintsDraft: [],
+  stageExamplesDraft: [],
+  stageError: '',
+  stageNotice: '',
 };
 
 type SessionAction =

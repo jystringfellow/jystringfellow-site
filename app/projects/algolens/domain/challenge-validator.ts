@@ -168,6 +168,105 @@ export function checkStaticContradictions(
   return null;
 }
 
+function matchesInputContractType(
+  value: unknown,
+  inputType: ChallengeSpec['inputContract']['type'],
+) {
+  if (inputType === 'array') {
+    return Array.isArray(value);
+  }
+
+  if (inputType === 'object') {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  if (inputType === 'string') {
+    return typeof value === 'string';
+  }
+
+  if (inputType === 'number') {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  return true;
+}
+
+function matchesOutputContractType(
+  value: unknown,
+  outputType: ChallengeSpec['outputContract']['type'],
+) {
+  if (outputType === 'array') {
+    return Array.isArray(value);
+  }
+
+  if (outputType === 'object') {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  if (outputType === 'string') {
+    return typeof value === 'string';
+  }
+
+  if (outputType === 'number') {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  if (outputType === 'boolean') {
+    return typeof value === 'boolean';
+  }
+
+  return true;
+}
+
+export function validateStageExamples(
+  examples: ChallengeSpec['examples'],
+  options: { minExamples?: number; maxExamples?: number } = {},
+): string | null {
+  const minExamples = options.minExamples ?? 3;
+  const maxExamples = options.maxExamples ?? 4;
+
+  if (examples.length < minExamples) {
+    return `Need at least ${minExamples} examples before continuing.`;
+  }
+
+  if (examples.length > maxExamples) {
+    return `Too many examples (${examples.length}). Keep at most ${maxExamples}.`;
+  }
+
+  for (let i = 0; i < examples.length; i += 1) {
+    for (let j = i + 1; j < examples.length; j += 1) {
+      if (deepEqual(examples[i].input, examples[j].input)) {
+        return `Duplicate input detected at examples ${i + 1} and ${j + 1}. Keep inputs unique.`;
+      }
+    }
+  }
+
+  const contradiction = checkStaticContradictions(examples);
+  if (contradiction) {
+    return contradiction;
+  }
+
+  return null;
+}
+
+export function validateContractExamplesConsistency(
+  inputContract: ChallengeSpec['inputContract'],
+  outputContract: ChallengeSpec['outputContract'],
+  examples: ChallengeSpec['examples'],
+): string | null {
+  for (let index = 0; index < examples.length; index += 1) {
+    const example = examples[index];
+    if (!matchesInputContractType(example.input, inputContract.type)) {
+      return `Example ${index + 1} input does not match inputContract.type=${inputContract.type}.`;
+    }
+    if (!matchesOutputContractType(example.output, outputContract.type)) {
+      return `Example ${index + 1} output does not match outputContract.type=${outputContract.type}.`;
+    }
+  }
+
+  return null;
+}
+
 export function validateChallengeSpec(
   spec: ChallengeSpec,
   referenceSolution: string,
