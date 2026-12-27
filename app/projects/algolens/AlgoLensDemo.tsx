@@ -82,7 +82,7 @@ type HintStatus = 'idle' | 'generating' | 'error';
 type AnswerStatus = 'idle' | 'generating' | 'error';
 
 const generationMaxTokens = 1800;
-const targetHintCount = 8;
+const targetHintCount = 5;
 const minimumTestCount = 4;
 
 function formatValue(value: unknown) {
@@ -262,13 +262,13 @@ function parseLooseArrayPayload(text: string) {
   const start = text.indexOf('[');
   const end = text.lastIndexOf(']');
   if (start === -1 || end === -1 || end <= start) {
-    return [];
+    return null;
   }
 
   try {
     const evaluated = new Function(`return (${text.slice(start, end + 1)});`)();
     if (!Array.isArray(evaluated)) {
-      return [];
+      return null;
     }
 
     return evaluated
@@ -286,7 +286,7 @@ function parseLooseArrayPayload(text: string) {
           item.expected !== undefined
       );
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -322,47 +322,18 @@ function parseObjectBlocksPayload(text: string) {
   return parsed;
 }
 
-function parseTestBundlePayload(text: string): {
-  tests: ProblemTestCase[];
-  referenceSolution: string;
-} {
-  const objectStart = text.indexOf('{');
-  const objectEnd = text.lastIndexOf('}');
-  if (objectStart === -1 || objectEnd === -1 || objectEnd <= objectStart) {
-    return { tests: [], referenceSolution: '' };
+function parseFlexibleTestsPayload(text: string) {
+  const jsonArray = parseJsonArrayPayload(text);
+  if (jsonArray && jsonArray.length > 0) {
+    return jsonArray;
   }
 
-  try {
-    const parsed = JSON.parse(text.slice(objectStart, objectEnd + 1)) as {
-      tests?: Array<{ description?: unknown; args?: unknown; expected?: unknown }>;
-      referenceSolution?: unknown;
-    };
-
-    const tests = (parsed.tests ?? [])
-      .map((item, index) => ({
-        description:
-          typeof item.description === 'string'
-            ? item.description
-            : `Generated test ${index + 1}`,
-        args: Array.isArray(item.args) ? item.args : [item.args],
-        expected: item.expected,
-      }))
-      .filter(
-        (item) =>
-          item.args.every((arg) => arg !== undefined) &&
-          item.expected !== undefined
-      );
-
-    return {
-      tests,
-      referenceSolution:
-        typeof parsed.referenceSolution === 'string'
-          ? parsed.referenceSolution.trim()
-          : '',
-    };
-  } catch {
-    return { tests: [], referenceSolution: '' };
+  const looseArray = parseLooseArrayPayload(text);
+  if (looseArray && looseArray.length > 0) {
+    return looseArray;
   }
+
+  return parseObjectBlocksPayload(text);
 }
 
 function buildTestsFromReferenceSolution(referenceSolution: string) {
@@ -555,6 +526,7 @@ export default function AlgoLensDemo() {
     'Waiting for model load.',
   ]);
   const [solutionCode, setSolutionCode] = React.useState('');
+  const [userSolutionCode, setUserSolutionCode] = React.useState('');
   const [testCases, setTestCases] = React.useState<ProblemTestCase[]>([]);
   const [testsStatus, setTestsStatus] = React.useState<TestsStatus>('idle');
   const [testsError, setTestsError] = React.useState('');
@@ -618,6 +590,7 @@ export default function AlgoLensDemo() {
   React.useEffect(() => {
     if (!problem) {
       setSolutionCode('');
+      setUserSolutionCode('');
       setTestCases([]);
       setTestsError('');
       setTestsStatus('idle');
@@ -631,10 +604,11 @@ export default function AlgoLensDemo() {
 
     const inferredTests = inferTestsFromExamples(problem.examples);
     setSolutionCode(problem.starterCode);
+    setUserSolutionCode(problem.starterCode);
     setHintStatus('idle');
     setAnswerStatus('idle');
     setAnswerText('');
-    setAllHints(dedupeHints(problem.hints));
+    setAllHints([]);
     setVisibleHintCount(0);
     setTestsError('');
     setTestCases(inferredTests);
@@ -649,17 +623,22 @@ export default function AlgoLensDemo() {
 
       try {
         appendLog('Generating runnable tests for the in-browser IDE.');
-        const requestTestBundle = async (retryNote = '') => {
+        const referenceSolution = sanitizeRunnableCode(problem.solutionCode);
+
+        const requestGeneratedTests = async (
+          existingTests: ProblemTestCase[],
+          retryNote = ''
+        ) => {
           const response = await engineRef.current!.chat.completions.create({
             messages: [
               {
                 role: 'system' as const,
                 content:
-                  'You produce a reference JavaScript solution and high-quality tests. Return strict JSON only. No markdown fences.',
+                  'You produce high-quality JavaScript tests. Return strict JSON array only. No markdown fences.',
               },
               {
                 role: 'user' as const,
-                content: `Create a reference solution and exactly ${minimumTestCount} test cases for this coding problem.
+                content: `Create tests for this coding problem.
 
 TITLE: ${problem.title}
 PROBLEM: ${problem.problemStatement}
@@ -667,25 +646,27 @@ EXAMPLES:
 ${problem.examples.map((example) => `- ${example}`).join('\n')}
 STARTER_CODE:
 ${problem.starterCode}
+REFERENCE_SOLUTION:
+${referenceSolution || 'not available'}
+EXISTING_TESTS:
+${existingTests.length > 0 ? existingTests.map((test) => `- ${test.description}: args=${formatValue(test.args)} expected=${formatValue(test.expected)}`).join('\n') : '- none'}
 
-Return one JSON object only with this exact shape:
-{
-  "referenceSolution": "function solveChallenge(input) { ... }",
-  "tests": [
-    {
-      "description": "...",
-      "args": [ ... ],
-      "expected": ...
-    }
-  ]
-}
+Return one JSON array only with this exact shape:
+[
+  {
+    "description": "...",
+    "args": [ ... ],
+    "expected": ...
+  }
+]
 
 Rules:
+- Return at least ${minimumTestCount} test objects.
 - Use JSON literals only (numbers, strings, booleans, arrays, objects).
 - Never use bare identifiers like Song1; use quoted strings instead.
 - Ensure each test has valid parseable args and expected value.
 - Make tests varied enough to catch incorrect implementations.
-- referenceSolution must be valid JavaScript function code.
+- args must always be an array, even for one function parameter.
 ${retryNote}
 
 Do not include explanations.`,
@@ -696,122 +677,46 @@ Do not include explanations.`,
           });
 
           const text = await readCompletionText(response);
-          const bundle = parseTestBundlePayload(text);
-          const testsFromLooseParsers =
-            parseJsonArrayPayload(text) ??
-            parseLooseArrayPayload(text) ??
-            parseObjectBlocksPayload(text);
-
-          return {
-            tests: mergeAndNormalizeTests(bundle.tests, testsFromLooseParsers),
-            referenceSolution: bundle.referenceSolution,
-          };
+          return parseFlexibleTestsPayload(text);
         };
 
-        const requestRepairTests = async (
-          existingTests: ProblemTestCase[],
-          referenceSolution: string,
-          retryNote = ''
-        ) => {
-          const response = await engineRef.current!.chat.completions.create({
-            messages: [
-              {
-                role: 'system' as const,
-                content:
-                  'You repair weak test suites. Return strict JSON array only. No markdown fences.',
-              },
-              {
-                role: 'user' as const,
-                content: `The current tests are missing coverage or invalid. Create additional tests for this problem.
+        const referenceTests = buildTestsFromReferenceSolution(referenceSolution);
+        let candidateTests = mergeAndNormalizeTests(
+          [...inferredTests, ...referenceTests],
+          []
+        );
 
-TITLE: ${problem.title}
-PROBLEM: ${problem.problemStatement}
-REFERENCE_SOLUTION:
-${referenceSolution || 'not available'}
-EXISTING_TESTS:
-${existingTests.length > 0 ? existingTests.map((test) => `- ${test.description}: args=${formatValue(test.args)} expected=${formatValue(test.expected)}`).join('\n') : '- none'}
+        if (
+          candidateTests.length < minimumTestCount ||
+          looksLowSignalTestSet(candidateTests)
+        ) {
+          const generatedTests = await requestGeneratedTests(candidateTests);
+          candidateTests = mergeAndNormalizeTests(candidateTests, generatedTests);
+        }
 
-Return JSON array only, each item:
-- description: string
-- args: array
-- expected: value
-
-Rules:
-- Return at least ${minimumTestCount} total-quality candidates.
-- Do not duplicate existing tests.
-- Include edge cases and non-trivial expected outputs.
-${retryNote}
-
-Do not include explanations.`,
-              },
-            ],
-            temperature: 0.25,
-            max_tokens: 520,
-          });
-
-          const text = await readCompletionText(response);
-          return (
-            parseJsonArrayPayload(text) ??
-            parseLooseArrayPayload(text) ??
-            parseObjectBlocksPayload(text)
+        if (
+          candidateTests.length < minimumTestCount ||
+          looksLowSignalTestSet(candidateTests)
+        ) {
+          const repairedTests = await requestGeneratedTests(
+            candidateTests,
+            'Previous attempt produced weak tests. Return stronger edge cases with diverse expected outputs and valid args arrays.'
           );
-        };
+          candidateTests = mergeAndNormalizeTests(candidateTests, repairedTests);
+        }
 
-        const buildCandidateTests = async (
-          bundle: { tests: ProblemTestCase[]; referenceSolution: string }
-        ) => {
-          const referenceTests = buildTestsFromReferenceSolution(
-            bundle.referenceSolution
-          );
+        if (cancelled) {
+          return;
+        }
 
-          let candidateTests = mergeAndNormalizeTests(
-            [...inferredTests, ...referenceTests],
-            bundle.tests
-          );
-
-          if (
-            candidateTests.length < minimumTestCount ||
-            looksLowSignalTestSet(candidateTests)
-          ) {
-            const repairedTests = await requestRepairTests(
-              candidateTests,
-              bundle.referenceSolution
-            );
-            candidateTests = mergeAndNormalizeTests(candidateTests, repairedTests);
-          }
-
-          return candidateTests;
-        };
-
-        // Silent retry cycle: full regenerate once before surfacing any error.
-        for (let cycle = 0; cycle < 2; cycle += 1) {
-          let bundle = await requestTestBundle(
-            cycle === 0
-              ? ''
-              : `Previous cycle did not produce enough valid tests. Return stronger and more diverse tests.`
-          );
-
-          if (bundle.tests.length < minimumTestCount) {
-            bundle = await requestTestBundle(
-              `Previous attempt produced only ${bundle.tests.length} valid tests. Retry and return exactly ${minimumTestCount} valid tests plus a valid referenceSolution.`
-            );
-          }
-
-          const finalTests = await buildCandidateTests(bundle);
-
-          if (cancelled) {
-            return;
-          }
-
-          if (
-            finalTests.length >= minimumTestCount &&
-            !looksLowSignalTestSet(finalTests)
-          ) {
-            setTestCases(finalTests);
-            setTestsStatus('ready');
-            appendLog(`Prepared ${finalTests.length} runnable tests.`);
-            return;
-          }
+        if (
+          candidateTests.length >= minimumTestCount &&
+          !looksLowSignalTestSet(candidateTests)
+        ) {
+          setTestCases(candidateTests);
+          setTestsStatus('ready');
+          appendLog(`Prepared ${candidateTests.length} runnable tests.`);
+          return;
         }
 
         setTestsStatus('error');
@@ -1039,11 +944,6 @@ Do not include explanations.`,
       return;
     }
 
-    if (visibleHintCount < allHints.length) {
-      setVisibleHintCount((count) => count + 1);
-      return;
-    }
-
     if (!engineRef.current) {
       return;
     }
@@ -1060,17 +960,24 @@ Do not include explanations.`,
             {
               role: 'system' as const,
               content:
-                'You are a concise coding coach. Return one short hint only. No numbering and no markdown.',
+                'You are a concise coding coach. Return one short hint only. No numbering, no markdown, and do not reveal the final answer.',
             },
             {
               role: 'user' as const,
               content: `Problem title: ${problem.title}
 Problem statement: ${problem.problemStatement}
 Algorithm: ${selectedAlgorithm.label}
+Starter code:
+${problem.starterCode}
+Reference solution:
+${problem.solutionCode}
+Student current code:
+${userSolutionCode || problem.starterCode}
 Previously shown hints:
 ${allHints.length > 0 ? allHints.map((hint) => `- ${hint}`).join('\n') : '- none'}
 
-Generate one new hint that is different from previous hints and reveals only the next small step.`,
+Generate one new hint that is different from previous hints and reveals only the next small step.
+The hint must reference what the student should change next in their current code.`,
             },
           ],
           temperature: 0.7,
@@ -1096,11 +1003,11 @@ Generate one new hint that is different from previous hints and reveals only the
 
       if (!generatedHint) {
         const fallbackHints = [
-          'Write the smallest input that should pass, then step through it by hand.',
-          `Track the exact state your ${selectedAlgorithm.label} pattern should update each iteration.`,
-          'Define your loop invariant in one sentence before coding.',
-          'Add a quick guard for empty or tiny input before the main loop.',
-          'Log intermediate state for one test case to verify each transition.',
+          'Start with one tiny input and write down the exact state your function should update on each step.',
+          `Check whether your ${selectedAlgorithm.label} update rule happens in the right order inside the loop.`,
+          'Add an explicit edge-case guard for empty or minimal input before your main logic.',
+          'Compare your return value shape against the expected output and adjust only that mismatch first.',
+          'Instrument one failing case with temporary logs so you can inspect each intermediate state transition.',
         ];
 
         generatedHint =
@@ -1131,7 +1038,11 @@ Generate one new hint that is different from previous hints and reveals only the
   };
 
   const showAnswer = async () => {
-    if (!problem || !engineRef.current) {
+    if (!problem) {
+      return;
+    }
+
+    if (!hasReachedHintLimit) {
       return;
     }
 
@@ -1142,37 +1053,44 @@ Generate one new hint that is different from previous hints and reveals only the
     setAnswerStatus('generating');
 
     try {
-      appendLog('Generating full solution answer.');
-      const response = await engineRef.current.chat.completions.create({
-        messages: [
-          {
-            role: 'system' as const,
-            content:
-              'You are an algorithms tutor. Return concise plain text with two headings only: APPROACH and SOLUTION_CODE.',
-          },
-          {
-            role: 'user' as const,
-            content: `Problem title: ${problem.title}
+      appendLog('Generating solution walkthrough.');
+      let answer = '';
+
+      if (engineRef.current) {
+        const response = await engineRef.current.chat.completions.create({
+          messages: [
+            {
+              role: 'system' as const,
+              content:
+                'You are an algorithms tutor. Return concise plain text with two headings only: WALKTHROUGH and SOLUTION_CODE.',
+            },
+            {
+              role: 'user' as const,
+              content: `Problem title: ${problem.title}
 Problem statement: ${problem.problemStatement}
 Algorithm: ${selectedAlgorithm.label}
-Starter code:
-${problem.starterCode}
+Student current code:
+${userSolutionCode || problem.starterCode}
+Reference solution:
+${problem.solutionCode}
 
 Return:
-APPROACH:
-short explanation of the algorithm and complexity
+WALKTHROUGH:
+step-by-step explanation with complexity
 
 SOLUTION_CODE:
 complete JavaScript function implementation (no markdown fences)`,
-          },
-        ],
-        temperature: 0.2,
-        max_tokens: 420,
-      });
+            },
+          ],
+          temperature: 0.2,
+          max_tokens: 520,
+        });
 
-      const answer = (await readCompletionText(response)).trim();
+        answer = (await readCompletionText(response)).trim();
+      }
+
       if (!answer) {
-        throw new Error('Answer generation returned empty content.');
+        answer = `WALKTHROUGH:\nUse ${selectedAlgorithm.label} to process the input incrementally, maintain only the necessary state at each step, and handle edge cases before your main loop.\n\nSOLUTION_CODE:\n${sanitizeRunnableCode(problem.solutionCode)}`;
       }
 
       setAnswerText(answer);
@@ -1595,7 +1513,7 @@ complete JavaScript function implementation (no markdown fences)`,
                     </Stack>
                     <Stack spacing={1.25}>
                         <Typography variant="body2" color="text.secondary">
-                          Hints are hidden by default. Reveal up to {targetHintCount} one at a time, then unlock the full answer.
+                          Hints are generated from your current code. Reveal up to {targetHintCount}, then unlock a full walkthrough.
                         </Typography>
                         {!hasReachedHintLimit ? (
                           <Button
@@ -1621,10 +1539,10 @@ complete JavaScript function implementation (no markdown fences)`,
                             sx={{ alignSelf: 'flex-start' }}
                           >
                             {answerStatus === 'generating'
-                              ? 'Generating answer...'
+                              ? 'Generating walkthrough...'
                               : hasAnswer
-                                ? 'Answer revealed'
-                                : 'Show me the answer'}
+                                ? 'Solution walkthrough ready'
+                                : 'Walk me through the solution'}
                           </Button>
                         )}
                         {visibleHintCount > 0 && (
@@ -1706,6 +1624,7 @@ complete JavaScript function implementation (no markdown fences)`,
                       testsError={testsError}
                       testCases={testCases}
                       onRetryTests={retryTests}
+                      onSolutionCodeChange={setUserSolutionCode}
                     />
                   </Stack>
               </CardContent>

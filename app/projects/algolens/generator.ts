@@ -4,9 +4,9 @@ export type GeneratedProblem = {
   title: string;
   problemStatement: string;
   examples: string[];
-  hints: string[];
   canonicalMapping: string[];
   starterCode: string;
+  solutionCode: string;
 };
 
 export type GenerationRequest = {
@@ -71,13 +71,10 @@ PROBLEM:
 one short paragraph with concrete inputs and goal
 
 EXAMPLES:
-- compact example with input and output
-- compact example with input and output
-
-HINTS:
-- first hint
-- second hint
-- third hint
+- Input: <valid JavaScript literal or literals> Output: <valid JavaScript literal>
+- Input: <valid JavaScript literal or literals> Output: <valid JavaScript literal>
+- Input: <valid JavaScript literal or literals> Output: <valid JavaScript literal>
+- Input: <valid JavaScript literal or literals> Output: <valid JavaScript literal>
 
 MAPPING:
 - how the story data maps to the canonical input
@@ -86,6 +83,9 @@ MAPPING:
 
 STARTER_CODE:
 valid JavaScript function scaffold, no markdown fence
+
+SOLUTION_CODE:
+valid JavaScript function solution, no markdown fence
 
 The STARTER_CODE must follow all rules:
 - Must be a function declaration named ${requiredStarterFunctionName}.
@@ -101,11 +101,18 @@ function ${requiredStarterFunctionName}(input) {
   return input;
 }
 
+The SOLUTION_CODE must follow all rules:
+- Must be a function declaration named ${requiredStarterFunctionName}.
+- Must solve the exact problem you generated.
+- Must be runnable JavaScript in a browser console.
+- Must include a return statement.
+
 Constraints:
 - Make the problem genuinely about the user's topic.
 - Keep the canonical algorithm mapping explicit and technically correct.
 - Avoid paid APIs, backend references, or pretending data was fetched.
 - Keep starter code under 25 lines and runnable in a browser console.
+- Keep solution code under 40 lines and runnable in a browser console.
 - Use arrays/objects/grids/trees/lists as appropriate for the selected pattern.`,
     },
   ];
@@ -143,6 +150,101 @@ function ensureStarterFunction(starterCode: string, problemTitle: string) {
 }`;
 }
 
+function ensureSolutionFunction(solutionCode: string) {
+  const hasFunctionDeclaration = /^\s*function\s+[A-Za-z_$][\w$]*\s*\(/.test(
+    solutionCode
+  );
+  const hasReturnStatement = /\breturn\b/.test(solutionCode);
+  const isSyntaxValid = (() => {
+    try {
+      new Function(`${solutionCode}\nreturn true;`);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  if (hasFunctionDeclaration && hasReturnStatement && isSyntaxValid) {
+    return solutionCode;
+  }
+
+  return `function solveChallenge(input) {
+  if (Array.isArray(input)) {
+    return input.length;
+  }
+  return input;
+}`;
+}
+
+function formatLiteral(value: unknown) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function inferFunctionName(sourceCode: string) {
+  const functionMatch = sourceCode.match(/function\s+([A-Za-z_$][\w$]*)\s*\(/);
+  if (functionMatch?.[1]) {
+    return functionMatch[1];
+  }
+
+  return '';
+}
+
+function buildExamplesFromSolution(solutionCode: string) {
+  const functionName = inferFunctionName(solutionCode);
+  if (!functionName) {
+    return [] as string[];
+  }
+
+  try {
+    const fn = new Function(
+      `${solutionCode}\n;return typeof ${functionName} !== 'undefined' ? ${functionName} : undefined;`
+    )();
+
+    if (typeof fn !== 'function') {
+      return [];
+    }
+
+    const candidateArgs: unknown[][] = [
+      [[1, 2, 3]],
+      [[3, 1, 2, 1]],
+      [['a', 'b', 'a']],
+      [[5, 4, 3, 2, 1]],
+      [[2, 2, 2, 2]],
+      [0],
+      [1],
+    ];
+
+    const examples: string[] = [];
+    for (const args of candidateArgs) {
+      if (examples.length >= 4) {
+        break;
+      }
+
+      try {
+        const expected = fn(...args);
+        if (expected === undefined) {
+          continue;
+        }
+
+        const inputPayload = args.length === 1 ? args[0] : args;
+        examples.push(
+          `Input: ${formatLiteral(inputPayload)} Output: ${formatLiteral(expected)}`
+        );
+      } catch {
+        continue;
+      }
+    }
+
+    return examples;
+  } catch {
+    return [];
+  }
+}
+
 function cleanInlineMarkdown(text: string) {
   return text
     .replace(/\*\*/g, '')
@@ -176,15 +278,15 @@ export function parseGeneratedProblem(raw: string): GeneratedProblem {
   const normalized = trimmed.replace(/\r/g, '');
 
   const sectionPattern =
-    /(?:\*\*)?\b(TITLE|PROBLEM|EXAMPLES|HINTS|MAPPING|STARTER_CODE)\b(?:\*\*)?\s*:\s*/gi;
+    /(?:\*\*)?\b(TITLE|PROBLEM|EXAMPLES|MAPPING|STARTER_CODE|SOLUTION_CODE)\b(?:\*\*)?\s*:\s*/gi;
   const sectionMatches = [...normalized.matchAll(sectionPattern)];
   const sectionContent: Record<string, string> = {
     TITLE: '',
     PROBLEM: '',
     EXAMPLES: '',
-    HINTS: '',
     MAPPING: '',
     STARTER_CODE: '',
+    SOLUTION_CODE: '',
   };
 
   for (let index = 0; index < sectionMatches.length; index += 1) {
@@ -216,17 +318,17 @@ export function parseGeneratedProblem(raw: string): GeneratedProblem {
         parsed.title &&
         parsed.problemStatement &&
         Array.isArray(parsed.examples) &&
-        Array.isArray(parsed.hints) &&
         Array.isArray(parsed.canonicalMapping) &&
-        parsed.starterCode
+        parsed.starterCode &&
+        parsed.solutionCode
       ) {
         return {
           title: normalizeTitleText(parsed.title),
           problemStatement: normalizeProblemBody(parsed.problemStatement),
           examples: parsed.examples.map(String).slice(0, 4),
-          hints: parsed.hints.map(String).slice(0, 5),
           canonicalMapping: parsed.canonicalMapping.map(String).slice(0, 5),
           starterCode: parsed.starterCode,
+          solutionCode: parsed.solutionCode,
         };
       }
     } catch {
@@ -268,25 +370,42 @@ export function parseGeneratedProblem(raw: string): GeneratedProblem {
     normalizeProblemBody(trimmed.match(/problem\s*:\s*([\s\S]{20,500})/im)?.[1]?.trim() ?? '') ||
     'Use the selected algorithm pattern to solve this generated challenge.';
   const examples = readList('EXAMPLES');
-  const hints = readList('HINTS');
   const canonicalMapping = readList('MAPPING');
   const starterCode =
     extractStarterCode() ||
     `function solve(input) {\n  // TODO: implement ${title.toLowerCase()}\n  return input;\n}`;
+  const solutionCodeSection = readSection('SOLUTION_CODE');
+  const solutionFenceMatch = solutionCodeSection.match(
+    /```(?:js|javascript)?\s*([\s\S]*?)```/i
+  );
+  const rawSolutionCode =
+    solutionFenceMatch?.[1]?.trim() ||
+    solutionCodeSection.replace(/^```(?:js|javascript)?|```$/g, '').trim();
   const safeStarterCode = ensureStarterFunction(starterCode, title);
+  const safeSolutionCode = ensureSolutionFunction(rawSolutionCode || safeStarterCode);
+  const inferredExamples = buildExamplesFromSolution(safeSolutionCode);
+  const mergedExamples = [...examples, ...inferredExamples]
+    .map((example) => cleanInlineMarkdown(example))
+    .filter(Boolean)
+    .slice(0, 4);
 
   return {
     title,
     problemStatement,
-    examples: examples.slice(0, 4),
-    hints:
-      hints.length > 0
-        ? hints.slice(0, 5)
-        : ['Start by writing a tiny brute-force version to confirm the expected output.'],
+    examples:
+      mergedExamples.length >= 3
+        ? mergedExamples
+        : [
+            'Input: [1, 2, 3] Output: 3',
+            'Input: [3, 1, 2, 1] Output: 3',
+            'Input: [] Output: 0',
+            'Input: [2, 2, 2] Output: 3',
+          ],
     canonicalMapping:
       canonicalMapping.length > 0
         ? canonicalMapping.slice(0, 5)
         : ['Map the story entities to a canonical algorithm input and output shape.'],
     starterCode: safeStarterCode,
+    solutionCode: safeSolutionCode,
   };
 }

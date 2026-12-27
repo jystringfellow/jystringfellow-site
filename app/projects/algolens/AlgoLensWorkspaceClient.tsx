@@ -13,6 +13,8 @@ import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
@@ -25,6 +27,7 @@ type AlgoLensWorkspaceClientProps = {
   testsError: string;
   testCases: AlgoLensWorkspaceTestCase[];
   onRetryTests: () => void;
+  onSolutionCodeChange: (code: string) => void;
 };
 
 type TestSummary = {
@@ -146,7 +149,7 @@ function buildSandpackFiles(
     })
     .join('\n\n');
 
-  const testsFile = `import { describe, it, expect } from 'vitest';
+  const testsFileCode = `import { describe, it, expect } from 'vitest';
 import candidate from './solution';
 
 const RUN_TOKEN = ${runToken};
@@ -167,7 +170,7 @@ ${generatedTests || "it('has generated test cases', () => { expect(false).toBe(t
       active: true,
     },
     '/solution.test.ts': {
-      code: testsFile,
+      code: testsFileCode,
       readOnly: true,
       hidden: false,
     },
@@ -181,13 +184,16 @@ export function AlgoLensWorkspaceClient({
   testsError,
   testCases,
   onRetryTests,
+  onSolutionCodeChange,
 }: AlgoLensWorkspaceClientProps) {
+  const [activeEditorTab, setActiveEditorTab] = React.useState<'solution' | 'tests'>(
+    'solution',
+  );
   const [draftCode, setDraftCode] = React.useState(starterCode);
   const [runtimeCode, setRuntimeCode] = React.useState(starterCode);
   const [functionName, setFunctionName] = React.useState(
     initialFunctionName || inferFunctionName(starterCode),
   );
-  const [showTestsFile, setShowTestsFile] = React.useState(false);
   const [runToken, setRunToken] = React.useState(1);
   const [hasRunOnce, setHasRunOnce] = React.useState(false);
   const [isRunning, setIsRunning] = React.useState(false);
@@ -199,17 +205,29 @@ export function AlgoLensWorkspaceClient({
     setDraftCode(starterCode);
     setRuntimeCode(starterCode);
     setFunctionName(inferredFunctionName);
-    setShowTestsFile(false);
+    setActiveEditorTab('solution');
     setRunToken(1);
     setHasRunOnce(false);
     setIsRunning(false);
     setSummary(null);
   }, [initialFunctionName, starterCode]);
 
+  React.useEffect(() => {
+    onSolutionCodeChange(draftCode);
+  }, [draftCode, onSolutionCodeChange]);
+
   const sandpackFiles = React.useMemo(
     () => buildSandpackFiles(runtimeCode, functionName, testCases, runToken),
     [runtimeCode, functionName, testCases, runToken],
   );
+
+  const testsFilePreview = React.useMemo(
+    () => sandpackFiles['/solution.test.ts']?.code ?? '',
+    [sandpackFiles],
+  );
+
+  const editorValue = activeEditorTab === 'solution' ? draftCode : testsFilePreview;
+  const editorReadOnly = activeEditorTab === 'tests';
 
   const handleRunTests = () => {
     if (!isValidIdentifier(functionName)) {
@@ -268,39 +286,38 @@ export function AlgoLensWorkspaceClient({
           sx={{ maxWidth: { xs: '100%', sm: 280 } }}
         />
         <Chip size="small" label={testStatusText} color={testStatusColor} />
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={() => setShowTestsFile((value) => !value)}
-          sx={{ ml: { sm: 'auto' } }}
-        >
-          {showTestsFile ? 'Hide test file' : 'Show test file'}
-        </Button>
       </Stack>
 
-      <Box
-        sx={{
-          display: 'grid',
-          gap: 2,
-          gridTemplateColumns: { xs: '1fr', lg: '1.15fr 0.85fr' },
-          alignItems: 'stretch',
-        }}
-      >
+      <Stack spacing={1.25}>
         <Paper
           variant="outlined"
           sx={{
             overflow: 'hidden',
             borderRadius: 2,
-            minHeight: { xs: 320, lg: 560 },
+            minHeight: { xs: 360, lg: 620 },
           }}
         >
+          <Tabs
+            value={activeEditorTab}
+            onChange={(_, value: 'solution' | 'tests') => setActiveEditorTab(value)}
+            variant="fullWidth"
+            sx={{ borderBottom: '1px solid', borderColor: 'divider' }}
+          >
+            <Tab value="solution" label="solution.ts" />
+            <Tab value="tests" label="solution.test.ts" />
+          </Tabs>
+
           <MonacoEditor
-            height="100%"
+            height="580px"
             defaultLanguage="typescript"
             language="typescript"
             theme="vs-dark"
-            value={draftCode}
-            onChange={(nextValue) => setDraftCode(nextValue ?? '')}
+            value={editorValue}
+            onChange={(nextValue) => {
+              if (activeEditorTab === 'solution') {
+                setDraftCode(nextValue ?? '');
+              }
+            }}
             options={{
               minimap: { enabled: false },
               fontSize: 13,
@@ -308,24 +325,25 @@ export function AlgoLensWorkspaceClient({
               scrollBeyondLastLine: false,
               wordWrap: 'on',
               automaticLayout: true,
+              readOnly: editorReadOnly,
             }}
           />
         </Paper>
 
-        <Stack spacing={1.25} sx={{ minHeight: { lg: 560 } }}>
-          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Button
-              variant="contained"
-              onClick={handleRunTests}
-              disabled={testsStatus === 'generating' || testCases.length === 0}
-            >
-              {isRunning ? 'Running tests...' : 'Run tests'}
-            </Button>
-            <Button variant="outlined" onClick={handleResetCode}>
-              Reset code
-            </Button>
-          </Stack>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Button
+            variant="contained"
+            onClick={handleRunTests}
+            disabled={testsStatus === 'generating' || testCases.length === 0}
+          >
+            {isRunning ? 'Running tests...' : 'Run tests'}
+          </Button>
+          <Button variant="outlined" onClick={handleResetCode}>
+            Reset code
+          </Button>
+        </Stack>
 
+        <Stack spacing={1.25}>
           {testsStatus === 'generating' && (
             <Typography variant="body2" color="text.secondary">
               Building runnable tests from the generated problem...
@@ -367,9 +385,11 @@ export function AlgoLensWorkspaceClient({
           >
             {!hasRunOnce ? (
               <Box sx={{ p: 2 }}>
-                <Typography variant="body2" color="text.secondary">
-                  Press Run tests to execute your code inside Sandpack.
-                </Typography>
+                {testsStatus !== 'error' && (
+                  <Typography variant="body2" color="text.secondary">
+                    Press Run tests to execute your code inside Sandpack.
+                  </Typography>
+                )}
               </Box>
             ) : (
               <SandpackProvider
@@ -382,9 +402,7 @@ export function AlgoLensWorkspaceClient({
                   recompileMode: 'delayed',
                   recompileDelay: 400,
                   activeFile: '/solution.ts',
-                  visibleFiles: showTestsFile
-                    ? ['/solution.ts', '/solution.test.ts']
-                    : ['/solution.ts'],
+                  visibleFiles: ['/solution.ts', '/solution.test.ts'],
                 }}
               >
                 <SandpackLayout>
@@ -419,7 +437,7 @@ export function AlgoLensWorkspaceClient({
             )}
           </Paper>
         </Stack>
-      </Box>
+      </Stack>
 
       {testCases.length > 0 && (
         <Stack spacing={0.75}>

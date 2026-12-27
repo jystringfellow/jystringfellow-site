@@ -19,11 +19,12 @@ type AlgoLensWorkspaceProps = {
   testsError: string;
   testCases: AlgoLensWorkspaceTestCase[];
   onRetryTests: () => void;
+  onSolutionCodeChange: (code: string) => void;
 };
 
-const LazyAlgoLensWorkspaceClient = dynamic(
+const LazyAlgoLensWorkspaceClient = dynamic<AlgoLensWorkspaceProps>(
   () =>
-    import('./AlgoLensWorkspaceClient').then(
+    import('./AlgoLensWorkspaceClient.tsx').then(
       (module) => module.AlgoLensWorkspaceClient
     ),
   {
