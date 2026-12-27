@@ -9,6 +9,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import Grid from '@mui/material/Grid';
 
 import type {
   AlgoLensWorkspaceRunSummary,
@@ -321,188 +322,201 @@ export function AlgoLensWorkspaceClient({
         <Chip size="small" label={testStatusText} color={testStatusColor} />
       </Stack>
 
-      <Stack spacing={1.25}>
-        <Paper
-          variant="outlined"
-          sx={{
-            overflow: 'hidden',
-            borderRadius: 2,
-            minHeight: { xs: 360, lg: 620 },
-          }}
-        >
-          <Box
-            sx={{
-              borderBottom: '1px solid',
-              borderColor: 'divider',
-              px: 1.5,
-              py: 1,
-              bgcolor: (theme) =>
-                theme.palette.mode === 'dark'
-                  ? 'rgba(255, 255, 255, 0.04)'
-                  : 'rgba(0, 0, 0, 0.03)',
-            }}
-          >
-            <Typography variant="caption" sx={{ fontWeight: 700 }}>
-              solution.ts
-            </Typography>
-          </Box>
-
-          <MonacoEditor
-            height="580px"
-            defaultLanguage="typescript"
-            language="typescript"
-            theme="vs-dark"
-            value={draftCode}
-            onChange={(nextValue) => {
-              setDraftCode(nextValue ?? '');
-            }}
-            options={{
-              minimap: { enabled: false },
-              fontSize: 13,
-              smoothScrolling: true,
-              scrollBeyondLastLine: false,
-              wordWrap: 'on',
-              automaticLayout: true,
-            }}
-          />
-        </Paper>
-
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button
-            variant="contained"
-            onClick={handleRunTests}
-            disabled={
-              testsStatus !== 'ready' ||
-              testCases.length === 0 ||
-              isRunning
-            }
-          >
-            {isRunning ? 'Running tests...' : 'Run tests'}
-          </Button>
-          <Button variant="outlined" onClick={handleResetCode}>
-            Reset code
-          </Button>
-        </Stack>
-
-        <Stack spacing={1.25}>
-          {testsStatus === 'generating' && (
-            <Typography variant="body2" color="text.secondary">
-              Building runnable tests from the generated problem...
-            </Typography>
-          )}
-
-          {testsStatus === 'error' && (
-            <Stack spacing={1}>
-              <Typography variant="body2" color="warning.main">
-                {testsError || 'Test generation failed for this problem.'}
-              </Typography>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={onRetryTests}
-                sx={{ alignSelf: 'flex-start' }}
+      <Grid container spacing={2.5}>
+        {/* Monaco Editor and fundamental code controls - xs 12, lg 7.5 */}
+        <Grid item xs={12} lg={7.5}>
+          <Stack spacing={1.5}>
+            <Paper
+              variant="outlined"
+              sx={{
+                overflow: 'hidden',
+                borderRadius: 2,
+                minHeight: { xs: 360, lg: 620 },
+              }}
+            >
+              <Box
+                sx={{
+                  borderBottom: '1px solid',
+                  borderColor: 'divider',
+                  px: 1.5,
+                  py: 1,
+                  bgcolor: (theme) =>
+                    theme.palette.mode === 'dark'
+                      ? 'rgba(255, 255, 255, 0.04)'
+                      : 'rgba(0, 0, 0, 0.03)',
+                }}
               >
-                Retry tests only
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  solution.ts
+                </Typography>
+              </Box>
+
+              <MonacoEditor
+                height="580px"
+                defaultLanguage="typescript"
+                language="typescript"
+                theme="vs-dark"
+                value={draftCode}
+                onChange={(nextValue) => {
+                  setDraftCode(nextValue ?? '');
+                }}
+                options={{
+                  minimap: { enabled: false },
+                  fontSize: 13,
+                  smoothScrolling: true,
+                  scrollBeyondLastLine: false,
+                  wordWrap: 'on',
+                  automaticLayout: true,
+                }}
+              />
+            </Paper>
+
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button
+                variant="contained"
+                onClick={handleRunTests}
+                disabled={
+                  testsStatus !== 'ready' ||
+                  testCases.length === 0 ||
+                  isRunning
+                }
+              >
+                {isRunning ? 'Running tests...' : 'Run tests'}
+              </Button>
+              <Button variant="outlined" onClick={handleResetCode}>
+                Reset code
               </Button>
             </Stack>
-          )}
+          </Stack>
+        </Grid>
 
-          {summary?.failed ? (
-            <Typography variant="body2" color="warning.main">
-              {summary.firstFailure || 'One or more tests failed.'}
-            </Typography>
-          ) : null}
+        {/* Running tests outputs panel - xs 12, lg 4.5. Keeps editor and output visible together */}
+        <Grid item xs={12} lg={4.5}>
+          <Stack spacing={1.5} sx={{ height: '100%', justifyContent: 'flex-start' }}>
+            {testsStatus === 'generating' && (
+              <Typography variant="body2" color="text.secondary">
+                Building runnable tests from the generated problem...
+              </Typography>
+            )}
 
-          <Paper
-            variant="outlined"
-            sx={{
-              borderRadius: 2,
-              overflow: 'hidden',
-              bgcolor: (theme) =>
-                theme.palette.mode === 'dark'
-                  ? 'rgba(7, 10, 18, 0.65)'
-                  : 'rgba(242, 245, 251, 0.8)',
-            }}
-          >
-            {!hasRunOnce ? (
-              <Box sx={{ p: 2 }}>
-                {testsStatus !== 'error' && (
-                  <Typography variant="body2" color="text.secondary">
-                    Press Run tests to execute your code in the browser runner.
-                  </Typography>
-                )}
-              </Box>
-            ) : (
-              <Stack spacing={1} sx={{ p: 1.5 }}>
-                {testResults.length > 0 ? (
-                  testResults.map((result, index) => (
-                    <Paper
-                      key={`${result.description}-${index}`}
-                      variant="outlined"
-                      sx={{ p: 1.1, borderRadius: 1.5 }}
-                    >
-                      <Stack
-                        direction={{ xs: 'column', sm: 'row' }}
-                        spacing={1}
-                        justifyContent="space-between"
-                        alignItems={{ xs: 'flex-start', sm: 'center' }}
-                      >
-                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {result.description}
-                        </Typography>
-                        <Chip
-                          size="small"
-                          label={result.passed ? 'PASS' : 'FAIL'}
-                          color={result.passed ? 'success' : 'warning'}
-                        />
-                      </Stack>
-                      <Typography
-                        variant="caption"
-                        color={result.passed ? 'text.secondary' : 'warning.main'}
-                        sx={{ display: 'block', mt: 0.75 }}
-                      >
-                        expected={formatValue(result.expected)}
-                      </Typography>
-                      {!result.passed && (
-                        <Typography
-                          variant="caption"
-                          color="warning.main"
-                          sx={{ display: 'block', mt: 0.35 }}
-                        >
-                          {result.error || `actual=${formatValue(result.actual)}`}
-                        </Typography>
-                      )}
-                    </Paper>
-                  ))
-                ) : (
-                  <Typography variant="body2" color="text.secondary">
-                    {isRunning
-                      ? 'Running tests...'
-                      : 'No test results yet. Click Run tests to execute all generated cases.'}
-                  </Typography>
-                )}
+            {testsStatus === 'error' && (
+              <Stack spacing={1}>
+                <Typography variant="body2" color="warning.main">
+                  {testsError || 'Test generation failed for this problem.'}
+                </Typography>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={onRetryTests}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  Retry tests only
+                </Button>
               </Stack>
             )}
-          </Paper>
-        </Stack>
-      </Stack>
 
-      {testCases.length > 0 && (
-        <Stack spacing={0.75}>
-          <Typography variant="body2" sx={{ fontWeight: 700 }}>
-            Generated test cases
-          </Typography>
-          {testCases.map((testCase, index) => (
-            <Typography
-              key={`${testCase.description}-${index}`}
-              variant="caption"
-              color="text.secondary"
+            {summary?.failed ? (
+              <Typography variant="body2" color="warning.main" sx={{ wordBreak: 'break-word' }}>
+                {summary.firstFailure || 'One or more tests failed.'}
+              </Typography>
+            ) : null}
+
+            <Paper
+              variant="outlined"
+              sx={{
+                borderRadius: 2,
+                overflow: 'hidden',
+                flexGrow: 1,
+                minHeight: { xs: 240, lg: 460 },
+                maxHeight: { lg: 540 },
+                overflowY: 'auto',
+                bgcolor: (theme) =>
+                  theme.palette.mode === 'dark'
+                    ? 'rgba(7, 10, 18, 0.65)'
+                    : 'rgba(242, 245, 251, 0.8)',
+              }}
             >
-              {testCase.description}: args={JSON.stringify(testCase.args)} expected={JSON.stringify(testCase.expected)}
-            </Typography>
-          ))}
-        </Stack>
-      )}
+              {!hasRunOnce ? (
+                <Box sx={{ p: 2 }}>
+                  {testsStatus !== 'error' && (
+                    <Typography variant="body2" color="text.secondary">
+                      Press Run tests to execute your code in the browser runner.
+                    </Typography>
+                  )}
+                </Box>
+              ) : (
+                <Stack spacing={1} sx={{ p: 1.5 }}>
+                  {testResults.length > 0 ? (
+                    testResults.map((result, index) => (
+                      <Paper
+                        key={`${result.description}-${index}`}
+                        variant="outlined"
+                        sx={{ p: 1.1, borderRadius: 1.5 }}
+                      >
+                        <Stack
+                          direction={{ xs: 'column', sm: 'row' }}
+                          spacing={1}
+                          justifyContent="space-between"
+                          alignItems={{ xs: 'flex-start', sm: 'center' }}
+                        >
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                            {result.description}
+                          </Typography>
+                          <Chip
+                            size="small"
+                            label={result.passed ? 'PASS' : 'FAIL'}
+                            color={result.passed ? 'success' : 'warning'}
+                          />
+                        </Stack>
+                        <Typography
+                          variant="caption"
+                          color={result.passed ? 'text.secondary' : 'warning.main'}
+                          sx={{ display: 'block', mt: 0.75, wordBreak: 'break-all' }}
+                        >
+                          expected={formatValue(result.expected)}
+                        </Typography>
+                        {!result.passed && (
+                          <Typography
+                            variant="caption"
+                            color="warning.main"
+                            sx={{ display: 'block', mt: 0.35, wordBreak: 'break-all' }}
+                          >
+                            {result.error || `actual=${formatValue(result.actual)}`}
+                          </Typography>
+                        )}
+                      </Paper>
+                    ))
+                  ) : (
+                    <Typography variant="body2" color="text.secondary">
+                      {isRunning
+                        ? 'Running tests...'
+                        : 'No test results yet. Click Run tests to execute all generated cases.'}
+                    </Typography>
+                  )}
+                </Stack>
+              )}
+            </Paper>
+
+            {testCases.length > 0 && (
+              <Stack spacing={0.75} sx={{ maxHeight: { lg: 160 }, overflowY: 'auto', mt: 0.75 }}>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                  Generated test cases
+                </Typography>
+                {testCases.map((testCase, index) => (
+                  <Typography
+                    key={`${testCase.description}-${index}`}
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ wordBreak: 'break-all' }}
+                  >
+                    {testCase.description}: args={JSON.stringify(testCase.args)} expected={JSON.stringify(testCase.expected)}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </Grid>
+      </Grid>
     </Stack>
   );
 }

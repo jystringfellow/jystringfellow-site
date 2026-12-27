@@ -1,4 +1,5 @@
 import React from 'react';
+import dynamic from 'next/dynamic';
 import CodeIcon from '@mui/icons-material/Code';
 import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import PsychologyIcon from '@mui/icons-material/Psychology';
@@ -17,6 +18,8 @@ import Select, { type SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import Tabs from '@mui/material/Tabs';
+import Tab from '@mui/material/Tab';
 import {
   algorithmPatterns,
   difficultyOptions,
@@ -48,6 +51,166 @@ import type {
 import type { LlmMessage } from '../llm/types';
 import AlgoLensWorkspace from '../AlgoLensWorkspace';
 import { DetailList } from './DetailList';
+
+const MonacoEditor = dynamic(() => import('@monaco-editor/react'), {
+  ssr: false,
+  loading: () => (
+    <Box
+      sx={{
+        border: '1px solid',
+        borderColor: 'divider',
+        borderRadius: 2,
+        minHeight: 280,
+        display: 'grid',
+        placeItems: 'center',
+      }}
+    >
+      <Typography variant="body2" color="text.secondary">
+        Loading walkthrough editor...
+      </Typography>
+    </Box>
+  ),
+});
+
+const ReadOnlyMonacoEditor = ({ code }: { code: string }) => {
+  return (
+    <MonacoEditor
+      height="300px"
+      defaultLanguage="typescript"
+      language="typescript"
+      theme="vs-dark"
+      value={code}
+      options={{
+        minimap: { enabled: false },
+        fontSize: 13,
+        smoothScrolling: true,
+        scrollBeyondLastLine: false,
+        wordWrap: 'on',
+        automaticLayout: true,
+        readOnly: true,
+        lineNumbers: 'on',
+      }}
+    />
+  );
+};
+
+function renderInline(text: string): React.JSX.Element {
+  const boldParts = text.split(/\*\*([\s\S]*?)\*\*/g);
+  return (
+    <>
+      {boldParts.map((part, index) => {
+        const isBold = index % 2 === 1;
+        const codeParts = part.split(/`([\s\S]*?)`/g);
+        const rendered = codeParts.map((subPart, subIndex) => {
+          const isCode = subIndex % 2 === 1;
+          if (isCode) {
+            return (
+              <Box
+                key={subIndex}
+                component="code"
+                sx={{
+                  fontFamily: 'monospace',
+                  fontSize: '0.85em',
+                  px: 0.5,
+                  py: 0.25,
+                  borderRadius: 0.5,
+                  bgcolor: (theme) =>
+                    theme.palette.mode === 'dark'
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : 'rgba(0, 0, 0, 0.05)',
+                  color: (theme) =>
+                    theme.palette.mode === 'dark' ? '#57f333' : '#bf34cc',
+                }}
+              >
+                {subPart}
+              </Box>
+            );
+          }
+          return subPart;
+        });
+
+        if (isBold) {
+          return (
+            <Box component="span" key={index} sx={{ fontWeight: 700, color: 'text.primary' }}>
+              {rendered}
+            </Box>
+          );
+        }
+        return <span key={index}>{rendered}</span>;
+      })}
+    </>
+  );
+}
+
+function MarkdownGuide({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <Stack spacing={1.5} sx={{ py: 1 }}>
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <Box key={idx} sx={{ height: 4 }} />;
+        }
+
+        if (trimmed.startsWith('### ')) {
+          return (
+            <Typography key={idx} variant="subtitle1" sx={{ fontWeight: 700, color: 'primary.main', mt: 1 }}>
+              {renderInline(trimmed.substring(4))}
+            </Typography>
+          );
+        }
+        if (trimmed.startsWith('## ')) {
+          return (
+            <Typography key={idx} variant="h6" sx={{ fontWeight: 700, color: 'primary.main', mt: 1.5 }}>
+              {renderInline(trimmed.substring(3))}
+            </Typography>
+          );
+        }
+        if (trimmed.startsWith('# ')) {
+          return (
+            <Typography key={idx} variant="h5" sx={{ fontWeight: 800, color: 'primary.main', mt: 2 }}>
+              {renderInline(trimmed.substring(2))}
+            </Typography>
+          );
+        }
+
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+          return (
+            <Box key={idx} sx={{ display: 'flex', gap: 1, pl: 2, alignItems: 'flex-start' }}>
+              <Box component="span" sx={{ color: 'primary.main', mt: 0.5 }}>•</Box>
+              <Typography variant="body2" color="text.secondary">
+                {renderInline(trimmed.substring(2))}
+              </Typography>
+            </Box>
+          );
+        }
+
+        return (
+          <Typography key={idx} variant="body2" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+            {renderInline(trimmed)}
+          </Typography>
+        );
+      })}
+    </Stack>
+  );
+}
+
+const parseAnswerText = (text: string) => {
+  const walkthroughMatch = text.match(/WALKTHROUGH\s*:\s*([\s\S]*?)(?:\n\s*(?:SOLUTION_CODE|SOLUTIONCODE)\s*:|$)/i);
+  const solutionMatch = text.match(/(?:SOLUTION_CODE|SOLUTIONCODE)\s*:\s*([\s\S]*)$/i);
+
+  const walkthrough = walkthroughMatch?.[1]?.trim() || '';
+  const solution = solutionMatch?.[1]?.trim() || '';
+
+  if (!walkthrough && !solution) {
+    return {
+      walkthrough: text,
+      solution: '',
+    };
+  }
+
+  return { walkthrough, solution };
+};
 
 type AlgoLensProblemPaneProps = {
   generateStatus: GenerateStatus;
@@ -151,6 +314,11 @@ export function AlgoLensProblemPane({
   onTestRunComplete,
 }: AlgoLensProblemPaneProps) {
   const problemHeaderRef = React.useRef<HTMLDivElement | null>(null);
+  const [walkthroughTab, setWalkthroughTab] = React.useState(0);
+
+  const parsedWalkthrough = React.useMemo(() => {
+    return parseAnswerText(answerText);
+  }, [answerText]);
 
   React.useEffect(() => {
     if (!problem) {
@@ -403,8 +571,141 @@ export function AlgoLensProblemPane({
                       <Typography variant="h6" component="h3">
                         Live spec card
                       </Typography>
-                      <Paper variant="outlined" sx={{ p: 1.25, borderRadius: 2, minHeight: 300 }}>
-                        {!workshopSpecDraft ? (
+                      <Paper
+                        variant="outlined"
+                        sx={{
+                          p: 1.25,
+                          borderRadius: 2,
+                          minHeight: 300,
+                          position: 'relative',
+                          overflow: 'hidden',
+                          '@keyframes pulseGlow': {
+                            '0%': { opacity: 0.5 },
+                            '50%': { opacity: 1 },
+                            '100%': { opacity: 0.5 },
+                          },
+                        }}
+                      >
+                        {workshopStatus === 'generating' ? (
+                          <Stack spacing={2} sx={{ width: '100%', py: 0.5 }}>
+                            {/* Algorithm / Complexity class slot skeleton */}
+                            <Stack direction="row" spacing={1}>
+                              <Box
+                                sx={{
+                                  width: 80,
+                                  height: 24,
+                                  borderRadius: 1,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark'
+                                      ? 'linear-gradient(90deg, #1f2937, #111827)'
+                                      : 'linear-gradient(90deg, #e5e7eb, #f3f4f6)',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                              <Box
+                                sx={{
+                                  width: 100,
+                                  height: 24,
+                                  borderRadius: 1,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark'
+                                      ? 'linear-gradient(90deg, #1f2937, #111827)'
+                                      : 'linear-gradient(90deg, #e5e7eb, #f3f4f6)',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                            </Stack>
+                            {/* Title skeleton with JYS glow accent */}
+                            <Box
+                              sx={{
+                                width: '70%',
+                                height: 28,
+                                borderRadius: 1.5,
+                                background: (theme) =>
+                                  theme.palette.mode === 'dark'
+                                    ? 'linear-gradient(90deg, rgba(87, 243, 51, 0.25), rgba(184, 109, 255, 0.25))'
+                                    : 'linear-gradient(90deg, rgba(76, 195, 35, 0.2), rgba(156, 39, 176, 0.2))',
+                                animation: 'pulseGlow 2s ease-in-out infinite',
+                              }}
+                            />
+                            {/* Problem description lines */}
+                            <Stack spacing={1}>
+                              <Box
+                                sx={{
+                                  width: '100%',
+                                  height: 14,
+                                  borderRadius: 0.5,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                              <Box
+                                sx={{
+                                  width: '95%',
+                                  height: 14,
+                                  borderRadius: 0.5,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                              <Box
+                                sx={{
+                                  width: '80%',
+                                  height: 14,
+                                  borderRadius: 0.5,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                            </Stack>
+                            {/* Complexity / Contract shapes */}
+                            <Stack direction="row" spacing={1} alignItems="center">
+                              <Box
+                                sx={{
+                                  width: 140,
+                                  height: 18,
+                                  borderRadius: 0.75,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark' ? '#1f2937' : '#e5e7eb',
+                                  animation: 'pulseGlow 1.5s ease-in-out infinite',
+                                }}
+                              />
+                            </Stack>
+                            {/* JSON Examples */}
+                            <Stack spacing={1} sx={{ mt: 1 }}>
+                              <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
+                                Deterministic Examples:
+                              </Typography>
+                              <Box
+                                sx={{
+                                  width: '90%',
+                                  height: 20,
+                                  borderRadius: 1,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark'
+                                      ? 'linear-gradient(90deg, rgba(87, 243, 51, 0.1), rgba(87, 243, 51, 0.18))'
+                                      : 'linear-gradient(90deg, rgba(76, 195, 35, 0.1), rgba(76, 195, 35, 0.18))',
+                                  animation: 'pulseGlow 1.8s ease-in-out infinite',
+                                }}
+                              />
+                              <Box
+                                sx={{
+                                  width: '85%',
+                                  height: 20,
+                                  borderRadius: 1,
+                                  background: (theme) =>
+                                    theme.palette.mode === 'dark'
+                                      ? 'linear-gradient(90deg, rgba(184, 109, 255, 0.1), rgba(184, 109, 255, 0.18))'
+                                      : 'linear-gradient(90deg, rgba(156, 39, 176, 0.1), rgba(156, 39, 176, 0.18))',
+                                  animation: 'pulseGlow 1.8s ease-in-out infinite',
+                                }}
+                              />
+                            </Stack>
+                          </Stack>
+                        ) : !workshopSpecDraft ? (
                           <Typography variant="caption" color="text.secondary">
                             Waiting for structured JSON spec draft from workshop responses.
                           </Typography>
@@ -731,24 +1032,99 @@ export function AlgoLensProblemPane({
                     <DetailList items={allHints.slice(0, visibleHintCount)} />
                   )}
                   {hasAnswer && (
-                    <Box
-                      component="pre"
-                      sx={{
-                        m: 0,
-                        p: 1.25,
-                        borderRadius: 2,
-                        border: '1px solid',
-                        borderColor: 'divider',
-                        whiteSpace: 'pre-wrap',
-                        fontSize: 13,
-                        lineHeight: 1.5,
-                        bgcolor: (theme) =>
-                          theme.palette.mode === 'dark'
-                            ? 'rgba(7, 10, 18, 0.72)'
-                            : 'rgba(242, 245, 251, 0.95)',
-                      }}
-                    >
-                      {answerText}
+                    <Box sx={{ mt: 1.5, width: '100%' }}>
+                      <Tabs
+                        value={walkthroughTab}
+                        onChange={(e, val) => setWalkthroughTab(val)}
+                        sx={{
+                          borderBottom: 1,
+                          borderColor: 'divider',
+                          mb: 1.5,
+                          '& .MuiTab-root': {
+                            fontSize: '0.85rem',
+                            fontWeight: 650,
+                            minHeight: 36,
+                            py: 1,
+                          },
+                        }}
+                      >
+                        <Tab label="Intuition (O)" />
+                        <Tab label="Interactive Code (Monaco)" />
+                      </Tabs>
+
+                      {walkthroughTab === 0 && (
+                        <Box
+                          sx={{
+                            p: 2,
+                            borderRadius: 2,
+                            border: '1px solid',
+                            borderColor: 'divider',
+                            bgcolor: (theme) =>
+                              theme.palette.mode === 'dark'
+                                ? 'rgba(7, 10, 18, 0.4)'
+                                : 'rgba(242, 245, 251, 0.5)',
+                            maxHeight: 480,
+                            overflowY: 'auto',
+                          }}
+                        >
+                          <MarkdownGuide text={parsedWalkthrough.walkthrough || answerText} />
+                        </Box>
+                      )}
+
+                      {walkthroughTab === 1 && (
+                        <Stack spacing={1.5}>
+                          <Paper
+                            variant="outlined"
+                            sx={{
+                              overflow: 'hidden',
+                              borderRadius: 2,
+                              minHeight: 320,
+                            }}
+                          >
+                            <Box
+                              sx={{
+                                borderBottom: '1px solid',
+                                borderColor: 'divider',
+                                px: 1.5,
+                                py: 1,
+                                bgcolor: (theme) =>
+                                  theme.palette.mode === 'dark'
+                                    ? 'rgba(255, 255, 255, 0.04)'
+                                    : 'rgba(0, 0, 0, 0.03)',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                              }}
+                            >
+                              <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                                reference_solution.ts (Read-Only)
+                              </Typography>
+                              <Button
+                                size="small"
+                                variant="text"
+                                sx={{ py: 0, fontSize: '0.75rem', textTransform: 'none' }}
+                                onClick={() => {
+                                  onSolutionCodeChange(parsedWalkthrough.solution);
+                                  navigator.clipboard.writeText(parsedWalkthrough.solution).catch(() => {});
+                                }}
+                                disabled={!parsedWalkthrough.solution}
+                              >
+                                Copy Solution to Editor
+                              </Button>
+                            </Box>
+
+                            {parsedWalkthrough.solution ? (
+                              <ReadOnlyMonacoEditor code={parsedWalkthrough.solution} />
+                            ) : (
+                              <Box sx={{ p: 2 }}>
+                                <Typography variant="caption" color="text.secondary">
+                                  No solution code found in walkthrough payload.
+                                </Typography>
+                              </Box>
+                            )}
+                          </Paper>
+                        </Stack>
+                      )}
                     </Box>
                   )}
                 </Stack>

@@ -57,6 +57,7 @@
       margin: 0 0 0.5rem 0;
       background: linear-gradient(90deg, #fff, var(--text-main));
       -webkit-background-clip: text;
+      background-clip: text;
       -webkit-text-fill-color: transparent;
     }
 
@@ -418,7 +419,7 @@ if (engineRef.current) {
       <p style="margin-bottom: 1rem;">Frontend features focusing on user flow dynamics. These maintain high aesthetic feedback during background LLM completions and optimize screen real estate.</p>
 
       <div class="checklist-item">
-        <input type="checkbox" id="step-skeleton">
+        <input type="checkbox" id="step-skeleton" checked>
         <div class="checklist-content">
           <label class="checklist-label" for="step-skeleton">
             Workshop Skeleton Screen Transition
@@ -430,7 +431,7 @@ if (engineRef.current) {
       </div>
 
       <div class="checklist-item">
-        <input type="checkbox" id="step-split">
+        <input type="checkbox" id="step-split" checked>
         <div class="checklist-content">
           <label class="checklist-label" for="step-split">
             Responsive Side-by-Side Playground Design Grid
@@ -442,7 +443,7 @@ if (engineRef.current) {
       </div>
 
       <div class="checklist-item">
-        <input type="checkbox" id="step-tabs">
+        <input type="checkbox" id="step-tabs" checked>
         <div class="checklist-content">
           <label class="checklist-label" for="step-tabs">
             Tabbed Walkthrough & Solution Visualization Panel
