@@ -46,13 +46,14 @@ export const algorithmPatterns: AlgorithmPattern[] = [
     label: 'Sliding Window',
     family: 'arrays and strings',
     canonicalConcept:
-      'Maintain a moving range while updating state incrementally.',
+      'Compare rolling aggregates over fixed-length contiguous ranges, or find the longest range that satisfies a monotone bound. Update the aggregate as values enter and leave the range.',
   },
   {
     id: 'two-pointers',
     label: 'Two Pointers',
     family: 'arrays and strings',
-    canonicalConcept: 'Move two indexes toward a useful meeting point.',
+    canonicalConcept:
+      'Use two indices in one sequence. Find a pair in sorted data, compare opposite ends, or compact the sequence with read and write indices. Each comparison decides which index moves.',
   },
   {
     id: 'fast-slow-pointers',
@@ -75,15 +76,17 @@ export const algorithmPatterns: AlgorithmPattern[] = [
   },
   {
     id: 'linked-list-reversal',
-    label: 'In-place Reversal of a LinkedList',
+    label: 'In-place Reversal of a Linked List',
     family: 'linked lists',
-    canonicalConcept: 'Reverse pointers while walking the list once.',
+    canonicalConcept:
+      'Reverse the next pointer of each linked-list node in one pass. Represent node links with indices in JSON so pointer updates are part of the task.',
   },
   {
     id: 'tree-bfs',
     label: 'Tree Breadth-First Search',
     family: 'trees',
-    canonicalConcept: 'Use a queue to visit tree nodes level by level.',
+    canonicalConcept:
+      'Use a queue to visit a tree level by level and process each node before visiting its children.',
   },
   {
     id: 'tree-dfs',
@@ -97,7 +100,7 @@ export const algorithmPatterns: AlgorithmPattern[] = [
     label: 'Two Heaps',
     family: 'priority queues',
     canonicalConcept:
-      'Balance a max heap and min heap around a median or split point.',
+      'Maintain a max heap and a min heap for the lower and upper halves of a data stream. Rebalance after each insertion to answer median queries.',
   },
   {
     id: 'subsets',
@@ -182,7 +185,7 @@ export const algorithmPatterns: AlgorithmPattern[] = [
   },
   {
     id: 'number-of-islands',
-    label: 'Number of Island',
+    label: 'Number of Islands',
     family: 'graphs and grids',
     canonicalConcept: 'Flood-fill connected grid cells and count components.',
   },

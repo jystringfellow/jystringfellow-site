@@ -185,7 +185,6 @@ export function useAlgoLensTestGeneration(
           inferredTests,
           [],
           minimumTestCount,
-          true, // force fallbacks even if loose
         );
         if (
           fallbackTests.length >= minimumTestCount &&

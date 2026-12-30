@@ -1,192 +1,145 @@
 import React from 'react';
 import type { WebLLMEngine } from '../llm/types';
-import { supportsBrowserLLM } from '../generator';
 import type { AlgoLensSessionState } from './useAlgoLensSession';
+
+export type ModelStatus = Pick<
+  AlgoLensSessionState,
+  'loadStatus' | 'error' | 'progressText' | 'progressValue'
+>;
 
 export function useWebLlmWorker(
   modelId: string,
-  state: AlgoLensSessionState,
-  patchValues: (patch: Partial<AlgoLensSessionState>) => void,
-  appendLog: (message: string) => void,
-  refreshDiagnostics: () => void,
+  patchValues: (patch: Partial<ModelStatus>) => void,
+  appendLog?: (message: string) => void,
+  refreshDiagnostics?: () => void
 ) {
   const engineRef = React.useRef<WebLLMEngine | null>(null);
   const workerRef = React.useRef<Worker | null>(null);
+  const loadRef = React.useRef<AbortController | null>(null);
 
-  const unloadModel = React.useCallback(async () => {
-    if (engineRef.current) {
-      try {
-        await engineRef.current.unload();
-      } catch (e) {
-        console.warn('Soft GPU unload exception:', e);
-      }
-      engineRef.current = null;
-    }
+  const unloadModel = React.useCallback(() => {
+    loadRef.current?.abort();
+    loadRef.current = null;
+    engineRef.current = null;
     workerRef.current?.terminate();
     workerRef.current = null;
   }, []);
 
+  React.useEffect(() => unloadModel, [unloadModel]);
+
   const loadModel = React.useCallback(async () => {
+    unloadModel();
+    refreshDiagnostics?.();
+    appendLog?.(`Load requested for ${modelId}.`);
+
+    let unsupported = '';
+    if (!window.isSecureContext || !window.crossOriginIsolated) {
+      unsupported =
+        'Open AlgoLens directly on HTTPS or localhost to load the local model.';
+    } else if (typeof Worker === 'undefined' || !('gpu' in navigator)) {
+      unsupported =
+        'This browser does not provide WebGPU and Worker support for the local model.';
+    }
+
+    if (unsupported) {
+      patchValues({
+        loadStatus: 'unsupported',
+        error: unsupported,
+        progressText: '',
+        progressValue: 0,
+      });
+      return null;
+    }
+
+    const load = new AbortController();
+    loadRef.current = load;
     patchValues({
+      loadStatus: 'loading',
       error: '',
-      problem: null,
+      progressText: 'Starting the local model…',
+      progressValue: 0,
     });
-    refreshDiagnostics();
-    appendLog(`Load requested for ${modelId}.`);
 
-    if (engineRef.current) {
-      try {
-        appendLog('Unloading previous WebLLM engine model/GPU state...');
-        await engineRef.current.unload();
-      } catch (e) {
-        console.warn('Soft GPU unload exception during reload:', e);
-      }
-      engineRef.current = null;
-    }
-
-    if (typeof Worker === 'undefined') {
-      const message =
-        'This browser does not support Web Workers, so WebLLM cannot start.';
-      patchValues({
-        loadStatus: 'unsupported',
-        error: message,
-        progressText: message,
-      });
-      appendLog('Stopped: Worker support is unavailable.');
-      return;
-    }
-
-    if (!window.isSecureContext) {
-      const message =
-        'WebLLM requires a secure context (HTTPS or localhost). Open this page on localhost or HTTPS and try again.';
-      patchValues({
-        loadStatus: 'unsupported',
-        error: message,
-        progressText: message,
-      });
-      appendLog('Stopped: Page is not running in a secure context.');
-      return;
-    }
-
-    if (!window.crossOriginIsolated) {
-      const message =
-        'WebLLM requires cross-origin isolation. Add Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp headers for this page and static assets.';
-      patchValues({
-        loadStatus: 'unsupported',
-        error: message,
-        progressText: message,
-      });
-      appendLog('Stopped: Page is not cross-origin isolated.');
-      return;
-    }
-
-    if (!supportsBrowserLLM()) {
-      const message =
-        'This browser does not expose WebGPU, which WebLLM needs for local inference.';
-      patchValues({
-        loadStatus: 'unsupported',
-        error: message,
-        progressText: message,
-      });
-      appendLog('Stopped: WebGPU is not available in this browser.');
-      return;
-    }
-
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      patchValues({
-        loadStatus: 'loading',
-        progressText: 'Starting WebLLM in this browser...',
-        progressValue: 2,
-      });
-      appendLog('UI state updated; starting worker setup.');
-
-      // Wait for paint
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => resolve());
-        });
-      });
-
-      patchValues({
-        progressText: 'Starting WebLLM worker...',
-        progressValue: 6,
-      });
-
       const { CreateWebWorkerMLCEngine } = await import('@mlc-ai/web-llm');
+      if (load.signal.aborted) return null;
 
-      workerRef.current?.terminate();
       const worker = new Worker(
         new URL('../webllm.worker.ts', import.meta.url),
         {
           type: 'module',
         }
       );
-      worker.addEventListener('error', (event) => {
-        appendLog(`Worker error: ${event.message}`);
-      });
-      worker.addEventListener('messageerror', () => {
-        appendLog(
-          'Worker message error: browser could not deserialize a worker message.'
+      workerRef.current = worker;
+
+      const workerFailure = new Promise<never>((_, reject) => {
+        worker.addEventListener(
+          'error',
+          () => reject(new Error('The model worker could not start.')),
+          { once: true }
+        );
+        worker.addEventListener(
+          'messageerror',
+          () =>
+            reject(new Error('The model worker sent an unreadable message.')),
+          { once: true }
+        );
+        load.signal.addEventListener(
+          'abort',
+          () => reject(load.signal.reason),
+          { once: true }
+        );
+        timeout = setTimeout(
+          () =>
+            reject(
+              new Error(
+                'Loading the model timed out. Try again to resume the download.'
+              )
+            ),
+          180_000
         );
       });
-      workerRef.current = worker;
-      appendLog('Worker created.');
 
-      patchValues({
-        progressText: 'Connecting the worker to WebGPU and preparing model cache...',
-        progressValue: 10,
-      });
-
-      const engine = await CreateWebWorkerMLCEngine(worker, modelId, {
-        initProgressCallback: (report) => {
-          patchValues({
-            progressText: report.text,
-            progressValue: Math.max(10, Math.round(report.progress * 100)),
-          });
-          if (report.text) {
-            appendLog(report.text);
-          }
-        },
-      });
+      const engine = await Promise.race([
+        CreateWebWorkerMLCEngine(worker, modelId, {
+          initProgressCallback: ({ progress, text }) => {
+            if (!load.signal.aborted) {
+              patchValues({
+                progressText: text,
+                progressValue: Math.round(progress * 100),
+              });
+              appendLog?.(text);
+            }
+          },
+        }),
+        workerFailure,
+      ]);
+      if (load.signal.aborted) return null;
 
       engineRef.current = engine as WebLLMEngine;
       patchValues({
         loadStatus: 'ready',
-        progressText: 'Local model ready. Generation now runs on this device.',
+        progressText: 'Local model ready.',
         progressValue: 100,
       });
-      appendLog('Model ready.');
+      return engineRef.current;
     } catch (caught) {
-      const message =
-        caught instanceof Error
-          ? caught.message
-          : 'WebLLM failed to load the selected model.';
+      if (load.signal.aborted) return null;
+      unloadModel();
+      const message = caught instanceof Error ? caught.message : String(caught);
       patchValues({
         loadStatus: 'error',
         error: message,
-        progressText: 'Model load failed. Try a smaller model or a WebGPU-capable browser.',
+        progressText: '',
+        progressValue: 0,
       });
-      appendLog(`Load failed: ${message}`);
+      appendLog?.(`Load failed: ${message}`);
+      return null;
+    } finally {
+      clearTimeout(timeout);
     }
-  }, [modelId, patchValues, appendLog, refreshDiagnostics]);
+  }, [appendLog, modelId, patchValues, refreshDiagnostics, unloadModel]);
 
-  React.useEffect(() => {
-    return () => {
-      if (engineRef.current) {
-        engineRef.current.unload().catch((e) => {
-          console.warn('Soft GPU unload exception on hook unmount:', e);
-        });
-        engineRef.current = null;
-      }
-      workerRef.current?.terminate();
-      workerRef.current = null;
-    };
-  }, []);
-
-  return {
-    engineRef,
-    workerRef,
-    loadModel,
-    unloadModel,
-  };
+  return { engineRef, workerRef, loadModel, unloadModel };
 }

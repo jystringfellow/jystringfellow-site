@@ -383,14 +383,13 @@ export default function Projects() {
             </Stack>
 
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              Browser-only WebLLM algorithm tutor
+              Browser-based algorithm practice
             </Typography>
 
             <Typography variant="body1" color="text.secondary" paragraph>
-              AlgoLens turns canonical algorithm challenges into personalized
-              problems about topics someone actually cares about. The current
-              MVP uses WebLLM for on-device generation, so it is static-hosting
-              safe with no backend, secrets, or paid API calls.
+              Choose a topic, difficulty, and one of 25 algorithm patterns.
+              WebLLM generates a JavaScript challenge, examples, and hints on
+              your device.
             </Typography>
 
             <Stack
@@ -400,7 +399,7 @@ export default function Projects() {
               useFlexGap
               sx={{ mb: 2 }}
             >
-              {['Next.js', 'TypeScript', 'WebLLM', 'Static Safe'].map(
+              {['Next.js', 'TypeScript', 'WebLLM'].map(
                 (tech) => (
                   <Chip key={tech} label={tech} size="small" />
                 )
@@ -410,7 +409,6 @@ export default function Projects() {
             <Button
               variant="outlined"
               size="small"
-              component={Link}
               href="/projects/algolens"
             >
               Try AlgoLens

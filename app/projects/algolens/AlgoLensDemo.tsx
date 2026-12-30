@@ -516,7 +516,6 @@ export default function AlgoLensDemo() {
 
   const { engineRef, workerRef, loadModel, unloadModel } = useWebLlmWorker(
     modelId,
-    state,
     patchValues,
     appendLog,
     refreshDiagnostics,

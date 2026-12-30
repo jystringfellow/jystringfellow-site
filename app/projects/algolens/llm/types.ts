@@ -12,6 +12,7 @@ export type CompletionRequest = {
   temperature: number;
   max_tokens: number;
   stream?: boolean;
+  response_format?: { type: 'json_object'; schema?: string };
 };
 
 export type WebLLMEngine = {

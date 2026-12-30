@@ -20,11 +20,11 @@ import Paper from '@mui/material/Paper';
 import Select, { type SelectChangeEvent } from '@mui/material/Select';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { StageLocks } from '../domain/stage-locks';
 import { modelOptions } from '../generator';
 import type {
   LoadStatus,
   RuntimeDiagnostics,
-  StageLocks,
   WorkflowPhase,
 } from '../hooks/useAlgoLensSession';
 

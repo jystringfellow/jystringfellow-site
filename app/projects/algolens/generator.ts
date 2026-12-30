@@ -1,4 +1,7 @@
 import { AlgorithmPattern, Difficulty } from './algorithms';
+import { defaultModelId } from './llm/model';
+
+export { defaultModelId } from './llm/model';
 
 const requiredFunctionName = 'solveChallenge';
 
@@ -93,8 +96,6 @@ type ParseGeneratedProblemContext = {
   algorithm: AlgorithmPattern;
   difficulty: Difficulty;
 };
-
-export const defaultModelId = 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
 
 export const modelOptions = [
   {

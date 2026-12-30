@@ -1,4 +1,5 @@
 import type {
+  CompletionRequest,
   CompletionResponse,
   LlmMessage,
   WebLLMEngine,
@@ -9,6 +10,7 @@ type CompletionTextRequest = {
   temperature: number;
   maxTokens: number;
   stream?: boolean;
+  responseFormat?: CompletionRequest['response_format'];
 };
 
 export async function readCompletionText(response: CompletionResponse) {
@@ -32,6 +34,7 @@ export async function requestCompletionText(
     temperature: request.temperature,
     max_tokens: request.maxTokens,
     stream: request.stream,
+    response_format: request.responseFormat,
   });
 
   return readCompletionText(response);

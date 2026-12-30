@@ -20,14 +20,14 @@ export type AlgoLensWorkspaceRunSummary = {
   firstFailure: string;
 };
 
-type AlgoLensWorkspaceProps = {
+export type AlgoLensWorkspaceProps = {
   starterCode: string;
   initialFunctionName: string;
   testsStatus: 'idle' | 'generating' | 'ready' | 'running' | 'error';
   testsError: string;
   testCases: AlgoLensWorkspaceTestCase[];
-  onRetryTests: () => void;
-  onSolutionCodeChange: (code: string) => void;
+  onRetryTests?: () => void;
+  onSolutionCodeChange?: (code: string) => void;
   onTestRunComplete?: (summary: AlgoLensWorkspaceRunSummary) => void;
 };
 
