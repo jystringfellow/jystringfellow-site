@@ -31,16 +31,31 @@ export function AlgoLensWorkspaceClient({
   const [results, setResults] = React.useState<ExecutedTestResult[]>([]);
   const activeRun = React.useRef<AbortController | null>(null);
 
-  React.useEffect(() => {
+  const [previousChallenge, setPreviousChallenge] = React.useState({
+    starterCode,
+    initialFunctionName,
+    testCases,
+  });
+
+  if (
+    previousChallenge.starterCode !== starterCode ||
+    previousChallenge.initialFunctionName !== initialFunctionName ||
+    previousChallenge.testCases !== testCases
+  ) {
+    setPreviousChallenge({ starterCode, initialFunctionName, testCases });
     setDraftCode(starterCode);
     setResults([]);
     setError('');
     setIsRunning(false);
-    return () => {
+  }
+
+  React.useEffect(
+    () => () => {
       activeRun.current?.abort();
       activeRun.current = null;
-    };
-  }, [starterCode, initialFunctionName, testCases]);
+    },
+    [starterCode, initialFunctionName, testCases]
+  );
 
   const updateDraft = (code: string) => {
     activeRun.current?.abort();
