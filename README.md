@@ -1,10 +1,10 @@
 # Jacob Stringfellow's Personal Website
 
-A modern, responsive personal website built with Next.js 14, TypeScript, and Material UI.
+A modern, responsive personal website built with Next.js 16, TypeScript, and Material UI.
 
 ## Features
 
-- ⚡ Built with Next.js 14 (App Router)
+- ⚡ Built with Next.js 16 (App Router)
 - 🎨 Material UI v5 with custom theming
 - 🌓 Light/Dark mode toggle
 - 📱 Fully responsive design
@@ -23,7 +23,7 @@ A modern, responsive personal website built with Next.js 14, TypeScript, and Mat
 
 ### Prerequisites
 
-- Node.js 24.x
+- Node.js 26.x
 - pnpm
 
 ### Installation
@@ -100,7 +100,7 @@ Add the following environment variables in your Vercel project settings:
 │   ├── Footer.tsx
 │   ├── Header.tsx
 │   └── ThemeProvider.tsx
-├── next.config.js
+├── next.config.mjs
 ├── tsconfig.json
 └── package.json
 ```
@@ -130,7 +130,7 @@ export const lightTheme = createTheme({
 
 ## Technologies Used
 
-- **Framework**: Next.js 14
+- **Framework**: Next.js 16
 - **Language**: TypeScript
 - **UI Library**: Material UI v5
 - **Styling**: Emotion (CSS-in-JS)

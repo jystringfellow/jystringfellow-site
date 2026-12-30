@@ -1,12 +1,20 @@
 'use client';
 
-import React, { createContext, useContext, useState, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
 import { ThemeProvider as MuiThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import { lightTheme, darkTheme } from '@/app/theme';
 
+type ThemeMode = 'light' | 'dark';
+
 type ThemeContextType = {
-  mode: 'light' | 'dark';
+  mode: ThemeMode;
   toggleTheme: () => void;
 };
 
@@ -17,49 +25,44 @@ const ThemeContext = createContext<ThemeContextType>({
 
 export const useThemeContext = () => useContext(ThemeContext);
 
-export default function ThemeProvider({
-  children,
-  initialMode = 'dark',
-}: {
-  children: React.ReactNode;
-  initialMode?: 'light' | 'dark';
-}) {
-  // Always initialize from initialMode so the client's first render matches
-  // the server-rendered HTML (which was also built from initialMode). The
-  // beforeInteractive script must NOT change data-theme-mode pre-hydration,
-  // so reading the attribute here would risk divergence.
-  const [mode, setMode] = useState<'light' | 'dark'>(initialMode);
-  const [isModeResolved, setIsModeResolved] = useState(false);
-
-  React.useEffect(() => {
-    let resolvedMode: 'light' | 'dark' = initialMode;
-
+function readBrowserTheme(): ThemeMode | null {
+  try {
     const cookieMode = document.cookie
       .split(';')
       .map((part) => part.trim())
       .find((part) => part.startsWith('theme-mode='))
       ?.split('=')[1];
+    const decodedMode = cookieMode ? decodeURIComponent(cookieMode) : null;
+    if (decodedMode === 'light' || decodedMode === 'dark') return decodedMode;
 
-    const decodedCookieMode = cookieMode ? decodeURIComponent(cookieMode) : null;
-    if (decodedCookieMode === 'light' || decodedCookieMode === 'dark') {
-      resolvedMode = decodedCookieMode;
-    } else {
-      try {
-        const storedMode = window.localStorage.getItem('theme-mode');
-        if (storedMode === 'light' || storedMode === 'dark') {
-          resolvedMode = storedMode;
-        }
-      } catch {
-        // Ignore storage read failures.
-      }
-    }
+    const storedMode = window.localStorage.getItem('theme-mode');
+    if (storedMode === 'light' || storedMode === 'dark') return storedMode;
+  } catch {
+    // Use the server preference if browser storage is unavailable.
+  }
+  return null;
+}
 
-    if (resolvedMode !== initialMode) {
-      setMode(resolvedMode);
-    }
+// Resolve the browser preference at hydration. User toggles are tracked in React state.
+function subscribeToBrowserTheme() {
+  return () => {};
+}
 
-    setIsModeResolved(true);
-  }, [initialMode]);
+export default function ThemeProvider({
+  children,
+  initialMode = 'dark',
+}: {
+  children: React.ReactNode;
+  initialMode?: ThemeMode;
+}) {
+  const browserMode = useSyncExternalStore(
+    subscribeToBrowserTheme,
+    readBrowserTheme,
+    () => undefined
+  );
+  const [selectedMode, setSelectedMode] = useState<ThemeMode | null>(null);
+  const mode = selectedMode ?? browserMode ?? initialMode;
+  const isModeResolved = browserMode !== undefined;
 
   React.useEffect(() => {
     if (!isModeResolved) return;
@@ -77,7 +80,9 @@ export default function ThemeProvider({
   }, [mode, isModeResolved]);
 
   const toggleTheme = () => {
-    setMode((prevMode) => (prevMode === 'light' ? 'dark' : 'light'));
+    setSelectedMode((current) =>
+      (current ?? mode) === 'light' ? 'dark' : 'light'
+    );
   };
 
   const theme = useMemo(
