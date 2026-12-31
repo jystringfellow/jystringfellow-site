@@ -17,6 +17,7 @@ A modern, responsive personal website built with Next.js 16, TypeScript, and Mat
 - **Home**: Landing page with quick navigation cards
 - **About**: Information about background and skills
 - **Projects**: Portfolio showcase with project cards
+- **AlgoLens**: On-device generation of personalized JavaScript challenges across 25 algorithm patterns, with runnable examples and hints
 - **Contact**: Contact form powered by Resend
 
 ## Getting Started
@@ -63,7 +64,7 @@ pnpm dev
 - `pnpm build` - Build for production
 - `pnpm start` - Start production server
 - `pnpm lint` - Run ESLint
-- `pnpm test` - Run the contact route test suite
+- `pnpm test` - Run the contact route and AlgoLens test suites
 - `pnpm format` - Format code with Prettier
 
 ## Deployment
