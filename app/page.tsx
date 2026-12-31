@@ -11,26 +11,42 @@ import CardActions from '@mui/material/CardActions';
 import Button from '@mui/material/Button';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useThemeContext } from '@/components/ThemeProvider';
 
 export default function Home() {
-  const lockupSrc = '/lockup-1600x725.svg';
+  const { mode } = useThemeContext();
 
   return (
     <Container maxWidth="lg">
-      <Box sx={{ textAlign: 'center', mb: 6 }}>
-        <Box sx={{ mb: 2 }}>
+      <Box sx={{ textAlign: 'center', mb: { xs: 4, sm: 6 } }}>
+        <Box
+          sx={{
+            width: '100%',
+            maxWidth: { xs: 320, sm: 400 },
+            mx: 'auto',
+            mb: 2,
+          }}
+        >
           <Image
-            key={lockupSrc}
-            src={lockupSrc}
+            src={`/brand/parallax/stacked-${mode}.svg`}
             alt="JYStringfellow"
-            width={520}
-            height={220}
+            width={750}
+            height={550}
             priority
-            style={{ width: 'min(100%, 520px)', height: 'auto' }}
+            style={{ width: '100%', height: 'auto' }}
           />
         </Box>
-        <Typography variant="h2" component="h1" gutterBottom>
-          Welcome to My Site
+        <Typography
+          variant="h2"
+          component="h1"
+          gutterBottom
+          sx={{
+            fontSize: { xs: '2.25rem', sm: '3.25rem' },
+            fontWeight: 600,
+            textWrap: 'balance',
+          }}
+        >
+          Curiosity with purpose.
         </Typography>
         <Typography variant="h5" color="text.secondary" paragraph>
           Software Developer | Tech Enthusiast | Problem Solver

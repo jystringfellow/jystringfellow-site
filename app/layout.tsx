@@ -22,9 +22,17 @@ export const metadata: Metadata = {
   title: 'Jacob Stringfellow',
   description: 'Personal website of Jacob Stringfellow',
   icons: {
-    icon: '/logo-32x32.svg',
-    shortcut: '/logo-32x32.svg',
-    apple: '/logo-512x512.svg',
+    icon: [
+      { url: '/brand/parallax/icon-16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/brand/parallax/icon-32.png', sizes: '32x32', type: 'image/png' },
+      {
+        url: '/brand/parallax/favicon.svg',
+        type: 'image/svg+xml',
+        sizes: 'any',
+      },
+    ],
+    shortcut: '/brand/parallax/favicon.ico',
+    apple: { url: '/brand/parallax/icon-180.png', sizes: '180x180' },
   },
 };
 

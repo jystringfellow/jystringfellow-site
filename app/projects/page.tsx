@@ -15,6 +15,7 @@ import Stack from '@mui/material/Stack';
 import Divider from '@mui/material/Divider';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
+import { alpha } from '@mui/material/styles';
 
 const fractileVideos = [
   {
@@ -116,19 +117,15 @@ function DemoSelectorCard({
           borderRadius: 1,
           pointerEvents: 'none',
           opacity: active ? 1 : 0,
-          boxShadow: (theme) =>
-            theme.palette.mode === 'dark'
-              ? 'inset 0 0 0 1px rgba(87, 243, 51, 0.45), 0 0 24px rgba(184, 109, 255, 0.22)'
-              : 'inset 0 0 0 1px rgba(76, 195, 35, 0.32), 0 0 18px rgba(99, 65, 226, 0.16)',
+          boxShadow: ({ palette }) =>
+            `inset 0 0 0 1px ${alpha(palette.primary.main, 0.4)}, 0 0 24px ${alpha(palette.secondary.main, 0.18)}`,
           transition: 'opacity 180ms ease',
         },
         '&:hover': {
           transform: 'none',
           borderColor: 'primary.main',
-          boxShadow: (theme) =>
-            theme.palette.mode === 'dark'
-              ? '0 0 22px rgba(87, 243, 51, 0.12)'
-              : '0 8px 24px rgba(12, 19, 40, 0.08)',
+          boxShadow: ({ palette }) =>
+            `0 4px 22px ${alpha(palette.primary.main, 0.12)}`,
         },
         '&:hover::before': {
           opacity: 1,
@@ -259,10 +256,8 @@ export default function Projects() {
                   position: 'absolute',
                   inset: 0,
                   pointerEvents: 'none',
-                  boxShadow: (theme) =>
-                    theme.palette.mode === 'dark'
-                      ? 'inset 0 0 0 1px rgba(87, 243, 51, 0.28), 0 0 36px rgba(184, 109, 255, 0.18)'
-                      : 'inset 0 0 0 1px rgba(76, 195, 35, 0.2), 0 0 28px rgba(99, 65, 226, 0.1)',
+                  boxShadow: ({ palette }) =>
+                    `inset 0 0 0 1px ${alpha(palette.primary.main, 0.28)}, 0 0 32px ${alpha(palette.secondary.main, 0.14)}`,
                 },
               }}
             >
@@ -399,18 +394,12 @@ export default function Projects() {
               useFlexGap
               sx={{ mb: 2 }}
             >
-              {['Next.js', 'TypeScript', 'WebLLM'].map(
-                (tech) => (
-                  <Chip key={tech} label={tech} size="small" />
-                )
-              )}
+              {['Next.js', 'TypeScript', 'WebLLM'].map((tech) => (
+                <Chip key={tech} label={tech} size="small" />
+              ))}
             </Stack>
 
-            <Button
-              variant="outlined"
-              size="small"
-              href="/projects/algolens"
-            >
+            <Button variant="outlined" size="small" href="/projects/algolens">
               Try AlgoLens
             </Button>
           </Grid>
@@ -437,8 +426,8 @@ export default function Projects() {
                   borderColor: 'divider',
                   display: 'grid',
                   placeItems: 'center',
-                  background:
-                    'linear-gradient(135deg, rgba(87, 243, 51, 0.12) 0%, rgba(184, 109, 255, 0.12) 100%)',
+                  background: ({ palette }) =>
+                    `linear-gradient(135deg, ${alpha(palette.primary.main, 0.12)}, ${alpha(palette.secondary.main, 0.12)})`,
                 }}
               >
                 <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
@@ -484,17 +473,15 @@ export default function Projects() {
                   borderRadius: 3,
                   position: 'relative',
                   overflow: 'hidden',
-                  backgroundImage:
-                    'linear-gradient(180deg, rgba(87, 243, 51, 0.08) 0%, rgba(16, 22, 38, 0.75) 45%, rgba(184, 109, 255, 0.1) 100%)',
+                  backgroundImage: ({ palette }) =>
+                    `linear-gradient(180deg, ${alpha(palette.primary.main, 0.08)}, ${palette.background.paper} 45%, ${alpha(palette.secondary.main, 0.1)})`,
                   '&::after': {
                     content: '""',
                     position: 'absolute',
                     inset: 0,
                     pointerEvents: 'none',
-                    boxShadow: (theme) =>
-                      theme.palette.mode === 'dark'
-                        ? 'inset 0 0 0 1px rgba(87, 243, 51, 0.2), 0 0 30px rgba(184, 109, 255, 0.14)'
-                        : 'inset 0 0 0 1px rgba(76, 195, 35, 0.16), 0 0 20px rgba(99, 65, 226, 0.08)',
+                    boxShadow: ({ palette }) =>
+                      `inset 0 0 0 1px ${alpha(palette.primary.main, 0.2)}, 0 0 24px ${alpha(palette.secondary.main, 0.12)}`,
                   },
                 }}
               >
