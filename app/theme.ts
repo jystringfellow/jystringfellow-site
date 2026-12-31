@@ -1,86 +1,101 @@
 import { createTheme } from '@mui/material/styles';
 
-export const lightTheme = createTheme({
-  palette: {
-    mode: 'light',
-    primary: {
-      main: '#6341E2',
-    },
-    secondary: {
-      main: '#8B4DFF',
-    },
-    background: {
-      default: '#F2F5FB',
-      paper: '#FFFFFF',
-    },
-    text: {
-      primary: '#0B1020',
-      secondary: '#39415C',
-    },
+const offWhite = '#F5F6FA';
+const carbon = '#08080B';
+const ink = '#101116';
+const parallaxPurple = '#A020F0';
+const multiplyGreen = '#1BC352';
+
+const sharedTheme = {
+  typography: {
+    fontFamily: '"Inter", system-ui, sans-serif',
   },
   shape: {
     borderRadius: 12,
   },
+} as const;
+
+export const lightTheme = createTheme({
+  ...sharedTheme,
+  palette: {
+    mode: 'light',
+    primary: {
+      main: parallaxPurple,
+      contrastText: '#FFFFFF',
+    },
+    secondary: {
+      main: '#117A33',
+      contrastText: '#FFFFFF',
+    },
+    background: {
+      default: offWhite,
+      paper: '#FFFFFF',
+    },
+    text: {
+      primary: ink,
+      secondary: '#4E4D5B',
+    },
+    divider: 'rgba(16, 17, 22, 0.12)',
+  },
   components: {
     MuiAppBar: {
       styleOverrides: {
-        root: {
+        root: ({ theme }) => ({
           backgroundImage: 'none',
-          backgroundColor: '#FFFFFF',
-          borderBottom: '1px solid rgba(11, 16, 32, 0.08)',
-          color: '#0B1020',
-        },
+          backgroundColor: theme.palette.background.paper,
+          borderBottom: `1px solid ${theme.palette.divider}`,
+          color: theme.palette.text.primary,
+        }),
       },
     },
     MuiCard: {
       styleOverrides: {
-        root: {
-          border: '1px solid rgba(11, 16, 32, 0.08)',
-        },
+        root: ({ theme }) => ({
+          border: `1px solid ${theme.palette.divider}`,
+        }),
       },
     },
   },
 });
 
 export const darkTheme = createTheme({
+  ...sharedTheme,
   palette: {
     mode: 'dark',
     primary: {
-      main: '#57F333',
+      main: multiplyGreen,
+      contrastText: carbon,
     },
     secondary: {
-      main: '#B86DFF',
+      main: '#CA88FA',
+      contrastText: carbon,
     },
     background: {
-      default: '#070A12',
-      paper: '#101626',
+      default: carbon,
+      paper: '#15131B',
     },
     text: {
-      primary: '#EAF0FF',
-      secondary: '#A6B1CC',
+      primary: offWhite,
+      secondary: '#BBB7C5',
     },
-  },
-  shape: {
-    borderRadius: 12,
+    divider: 'rgba(202, 136, 250, 0.22)',
   },
   components: {
     MuiAppBar: {
       styleOverrides: {
-        root: {
+        root: ({ theme }) => ({
           backgroundImage: 'none',
-          backgroundColor: 'rgba(7, 10, 18, 0.92)',
+          backgroundColor: 'rgba(8, 8, 11, 0.92)',
           backdropFilter: 'blur(8px)',
-          borderBottom: '1px solid rgba(87, 243, 51, 0.2)',
-        },
+          borderBottom: `1px solid ${theme.palette.divider}`,
+        }),
       },
     },
     MuiCard: {
       styleOverrides: {
-        root: {
-          backgroundImage:
-            'linear-gradient(180deg, rgba(16, 22, 38, 0.96) 0%, rgba(11, 16, 31, 0.96) 100%)',
-          border: '1px solid rgba(184, 109, 255, 0.22)',
-        },
+        root: ({ theme }) => ({
+          border: `1px solid ${theme.palette.divider}`,
+        }),
       },
     },
   },

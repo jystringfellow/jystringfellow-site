@@ -28,7 +28,6 @@ const navItems = [
 export default function Header() {
   const { mode, toggleTheme } = useThemeContext();
   const [isDrawerOpen, setIsDrawerOpen] = React.useState(false);
-  const logoSrc = '/logo-512x512.svg';
 
   return (
     <AppBar position="sticky" elevation={0}>
@@ -37,15 +36,19 @@ export default function Header() {
           component={Link}
           href="/"
           aria-label="Go to homepage"
-          sx={{ display: 'inline-flex', alignItems: 'center', mr: { xs: 0, md: 4 } }}
+          sx={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            mr: { xs: 0, md: 4 },
+          }}
         >
           <Image
-            src={logoSrc}
-            alt="JYStringfellow"
-            width={80}
-            height={80}
+            src={`/brand/parallax/horizontal-${mode}.svg`}
+            alt=""
+            width={929}
+            height={205}
             priority
-            style={{ width: 'clamp(56px, 12vw, 80px)', height: 'auto' }}
+            style={{ width: 'clamp(152px, 32vw, 208px)', height: 'auto' }}
           />
         </Box>
         <Box
@@ -62,7 +65,12 @@ export default function Header() {
             </Button>
           ))}
         </Box>
-        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ ml: 'auto' }}>
+        <Stack
+          direction="row"
+          spacing={0.5}
+          alignItems="center"
+          sx={{ ml: 'auto' }}
+        >
           <IconButton
             color="inherit"
             onClick={toggleTheme}

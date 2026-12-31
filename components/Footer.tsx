@@ -15,14 +15,8 @@ export default function Footer() {
         px: 2,
         mt: 'auto',
         borderTop: '1px solid',
-        borderColor: (theme) =>
-          theme.palette.mode === 'light'
-            ? 'rgba(11, 16, 32, 0.08)'
-            : 'rgba(87, 243, 51, 0.2)',
-        backgroundColor: (theme) =>
-          theme.palette.mode === 'light'
-            ? 'rgba(255, 255, 255, 0.9)'
-            : 'rgba(7, 10, 18, 0.88)',
+        borderColor: 'divider',
+        backgroundColor: 'background.paper',
       }}
     >
       <Container maxWidth="lg">
